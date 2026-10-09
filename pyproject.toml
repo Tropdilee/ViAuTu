@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "viautu-studio"
+version = "3.0.0"
+description = "Make speech in videos intelligible: automatic analysis, a professional audio chain and AI tuning."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Tropdilee" }]
+keywords = ["audio", "speech", "video", "ffmpeg", "noise reduction", "loudness", "whisper", "pyqt6"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "Topic :: Multimedia :: Sound/Audio :: Analysis",
+    "Topic :: Multimedia :: Video",
+    "Natural Language :: Dutch",
+    "Natural Language :: English",
+]
+dependencies = [
+    "PyQt6>=6.5",
+    "numpy>=1.24",
+    "onnxruntime>=1.16",
+    "faster-whisper>=1.1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyflakes>=3"]
+
+[project.gui-scripts]
+viautu-studio = "viautu.app:main"
+
+[tool.setuptools]
+packages = ["viautu"]
+
+[tool.setuptools.package-data]
+viautu = ["models/*.rnnn", "models/*.onnx", "models/README.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,138 @@
+# ViAuTu Studio
+
+**Spraak in video's verstaanbaar maken.** ViAuTu Studio analyseert het geluid van een video, zoekt uit
+*waarom* de stemmen slecht te verstaan zijn, kiest de instellingen die dat oplossen en bouwt het geluid opnieuw
+op. Het beeld wordt ongewijzigd gekopieerd. Gemaakt voor opnames uit de praktijk: bodycams, dashcams,
+telefoons, vergaderingen en interviews.
+
+[English version](README.md) · Licentie: GPL-3.0-or-later · Python 3.10+ · Linux, Windows, macOS
+
+![ViAuTu Studio](docs/screenshot_nl.png)
+
+## Wat het doet
+
+- **Analyse met één klik.** Het meet de luidheid (EBU R128) en vindt spraak met een neurale spraakdetector (Silero VAD).
+  Ook de ruisvloer en signaal/ruis-verhouding, de werkelijke bandbreedte, de grondtoon van de stemmen, netbrom,
+  clipping, knallen en tikken, en het volumeverschil tussen stemmen worden gemeten. De klankbalans wordt
+  vergeleken met het standaard spraakspectrum uit ANSI S3.5 (de norm voor de spraakverstaanbaarheidsindex).
+- **Aanbevelingen met uitleg.** Bij elke bevinding staat welke maatregel is genomen, bijvoorbeeld:
+  *"Het bereik 1–4 kHz (medeklinkers) ligt 17 dB onder normale spraak → presence +9 dB rond 2,5 kHz."*
+- **AI-afstemming (optioneel).** Het rendert varianten van de instellingen op een fragment en laat het
+  spraakkwaliteitsmodel [DNSMOS](viautu/models/README.md) van Microsoft ze beoordelen. De winnaar blijft staan.
+- **Een professionele audioketen**, elke stap aan/uit en instelbaar:
+  versterking → declipper/declicker → laagafsnijding en bromfilters → ruisonderdrukking (spectraal FFT,
+  neuraal RNNoise of beide) → expander → 4-bands EQ → piekbegrenzer → compressor → leveler →
+  de-esser/exciter → luidheidsnormalisatie in twee passes.
+- **Interactief spectrum en EQ.** Sleep de EQ-knooppunten over het gemeten spraakspectrum, naast het
+  referentiespectrum van spraak en het voorspelde resultaat.
+- **A/B-preview.** Wissel zonder onderbreking tussen origineel en bewerkt, op gelijk volume. Meters tonen de
+  waarden voor en na voor luidheid, signaal/ruis, medeklinkertekort, volumeverschil en DNSMOS-kwaliteit.
+- **Beeld zonder verlies.** De videostream wordt gekopieerd en nooit opnieuw gecodeerd. Alleen het geluid wordt opnieuw opgebouwd.
+- **Batchverwerking.** Verwerk een hele map, elk bestand met een eigen analyse.
+- **Transcriptie.** Whisper (faster-whisper) maakt een tekstbestand en SRT-ondertitels.
+- **Nederlandse en Engelse interface**, live te wisselen via *Beeld → Taal / Language*.
+
+<p align="center"><img src="docs/screenshot_chain_nl.png" width="49%"></p>
+
+## Installatie
+
+Nodig: **Python 3.10+** en **FFmpeg** (inclusief `ffprobe`).
+
+### Linux (Ubuntu, Debian, Kali, Mint, Fedora, Arch)
+
+```bash
+git clone <deze repository> ViAuTu && cd ViAuTu
+./setup_linux.sh
+source .venv/bin/activate
+python main.py
+```
+
+Het script installeert FFmpeg, ondersteuning voor Python venv en `libxcb-cursor0` (nodig voor Qt 6.5+) als die ontbreken.
+
+### Windows
+
+Dubbelklik op `setup_windows.bat`. Het installeert zo nodig FFmpeg via `winget` en maakt de virtuele omgeving aan.
+Start daarna:
+
+```bat
+.venv\Scripts\activate
+python main.py
+```
+
+### macOS
+
+```bash
+brew install ffmpeg
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python main.py
+```
+
+Alternatief op elk platform: `python install.py` installeert de Python-pakketten en probeert FFmpeg te
+installeren. `pip install .` installeert het commando `viautu-studio`.
+
+## Gebruik
+
+1. **Open** een video (of sleep hem op het venster). De analyse start vanzelf en past de aanbevolen
+   instellingen toe.
+2. Lees het tabblad **Diagnose** en luister: druk op de **spatiebalk**, en wissel met **A** (origineel) en **B** (verbeterd).
+   Sleep het previewvenster over de golfvorm om een ander stuk te horen.
+3. Optioneel: klik op **✦ AI-afstemming**, of pas modules aan op het tabblad **Keten** en in de EQ-grafiek.
+4. Klik op **Exporteren**. Het resultaat komt naast het origineel als `…_verbeterd.mp4`.
+
+Voor veel bestanden gebruik je het tabblad **Batch** (of *Bestand → Map aan batch toevoegen*).
+
+| Sneltoets | Actie |
+|---|---|
+| Ctrl+O / Ctrl+E | Openen / exporteren |
+| Ctrl+R / Ctrl+Shift+R | Opnieuw analyseren / AI-afstemming |
+| Spatie, A, B | Afspelen/pauzeren, origineel, verbeterd |
+| F5 | Preview opnieuw renderen |
+| Ctrl+1 … 5 | Tabbladen |
+| F1 | Alle sneltoetsen |
+
+## Hoe de analyse beslist
+
+| Meting | Beslissing |
+|---|---|
+| Actief spraakniveau (alleen spraakdelen, volgens ITU P.56) | Versterking naar ongeveer −24 dBFS, daarna eindnormalisatie naar −16 LUFS |
+| Signaal/ruis, codec-bitrate, digitaal stille pauzes | Ruisonderdrukking uit, spectraal, neuraal of beide, plus een expander als ruis hoorbaar is |
+| Spectrum t.o.v. het ANSI S3.5-spraakspectrum | Presence-boost waar medeklinkers ontbreken, correctie waar het boemt of modderig klinkt |
+| Werkelijke bandbreedte (bijv. 8 kHz-bronnen stoppen bij 4 kHz) | De EQ blijft binnen de band waar echt signaal zit |
+| Grondtoon (laagste stem) | Laagafsnijding er net onder: haalt dreun weg zonder stemmen dun te maken |
+| Netbrom op 50/60 Hz | Notch-filters op de brom en zijn harmonischen |
+| Knallen boven de spraakpieken | Plafond van de piekbegrenzer, zodat de leveler de stemmen niet wegdrukt |
+| Volumeverschil tussen stemmen | Compressorratio en leveler-sterkte. Stiltes onder het ruisniveau worden niet opgepompt |
+| Clipping | Declipper |
+
+De **AI-afstemming** zoekt rond dat startpunt: ruisonderdrukking, presence, modder/body-correctie en
+dynamiek. DNSMOS voorspelt hoe luisteraars de *kwaliteit* beoordelen. Dat hangt samen met verstaanbaarheid,
+maar is niet hetzelfde. Daarom mag de AI de presence-boost met hooguit 40% verlagen, en neemt hij alleen
+wijzigingen over die de score met minstens 0,03 verbeteren (kleinere verschillen zijn meetruis). De scores
+worden gemiddeld over meerdere frame-uitlijningen, omdat één DNSMOS-meting tot ±0,2 kan afwijken.
+
+Eerlijke grenzen: ontbrekende frequenties (bijv. alles boven 4 kHz in een 8 kHz-opname) zijn niet terug te
+halen. Sterke galm en zwaar vervormd geluid zijn ook niet volledig te herstellen.
+
+## Ontwikkeling
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q          # ~470 tests, zonder scherm
+python -m pyflakes viautu tests tools main.py install.py
+python tools/make_demo.py demo.mp4   # synthetische "slechte opname" voor tests en screenshots
+```
+
+De demo-generator maakt met FFmpeg's `flite` twee synthetische stemmen (één luid, één veraf). Het geluid wordt
+zacht en dof gemaakt, er komen ruis en een deurklap bij, en het wordt gecodeerd op 8 kHz / 16 kbit/s. De tests
+controleren dat de analyse elk van die problemen terugvindt. CI draait op GitHub Actions.
+
+## Licenties en dank
+
+ViAuTu Studio is vrije software onder de **GNU General Public License v3.0 of later** (zie [LICENSE](LICENSE)).
+
+Gebouwd op [FFmpeg](https://ffmpeg.org), [PyQt6](https://www.riverbankcomputing.com/software/pyqt/),
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper) (Whisper, Silero VAD), [NumPy](https://numpy.org)
+en [ONNX Runtime](https://onnxruntime.ai). Meegeleverde modellen: RNNoise (Xiph, BSD-3-Clause),
+RNNoise-modellen van Gregor Richards en DNSMOS P.835 (© Microsoft, CC BY 4.0). Zie
+[viautu/models/README.md](viautu/models/README.md).

@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Virtuele omgevingen
+.venv/
+venv/
+venv_*/
+env/
+
+# Media en uitvoer (nooit eigen opnames committen)
+*.mp4
+*.m4v
+*.mov
+*.mkv
+*.avi
+*.webm
+*.mts
+*.m2ts
+*.3gp
+*.wmv
+*.flv
+*.mpg
+*.mpeg
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.flac
+*.ogg
+*.opus
+*.srt
+*_transcript.txt
+verbeterd/
+
+# Oude versies en lokale kopieën (niet onderdeel van het project)
+/old/
+/main_*.py
+/video-audio-cleaner (1)/
+/video-audio-cleaner.zip
+/python.txt
+
+# Editors en besturingssysteem
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
