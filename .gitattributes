@@ -1,0 +1,10 @@
+# Windows batch files need CRLF line endings, shell scripts LF
+*.bat text eol=crlf
+*.iss text eol=crlf
+*.sh text eol=lf
+*.py text eol=lf
+# Binary assets
+*.png binary
+*.ico binary
+*.icns binary
+*.onnx binary

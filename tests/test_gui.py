@@ -1,4 +1,4 @@
-"""Rooktest van de interface (zonder scherm): opbouwen, bestand analyseren, taal wisselen, menu's."""
+"""Smoke test of the interface (headless): build, analyse a file, switch language, menus."""
 
 import time
 

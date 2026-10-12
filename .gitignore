@@ -3,16 +3,19 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 build/
-dist/
 .pytest_cache/
 
-# Virtuele omgevingen
+# Installer builds (python packaging/build.py)
+/dist/
+/packaging/build/
+
+# Virtual environments
 .venv/
 venv/
 venv_*/
 env/
 
-# Media en uitvoer (nooit eigen opnames committen)
+# Media and output (never commit your own recordings)
 *.mp4
 *.m4v
 *.mov
@@ -37,14 +40,14 @@ env/
 *_transcript.txt
 verbeterd/
 
-# Oude versies en lokale kopieën (niet onderdeel van het project)
+# Older versions and local copies (not part of the project)
 /old/
 /main_*.py
 /video-audio-cleaner (1)/
 /video-audio-cleaner.zip
 /python.txt
 
-# Editors en besturingssysteem
+# Editors and operating systems
 .idea/
 .vscode/
 *.swp

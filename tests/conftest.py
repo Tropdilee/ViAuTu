@@ -10,11 +10,11 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-# Nooit de echte instellingen van de gebruiker aanraken, en geen scherm nodig
+# Never touch the user's real settings, and run without a display
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="viautu_test_cfg_")
 
-needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg ontbreekt")
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is missing")
 
 
 @pytest.fixture(autouse=True)
@@ -28,10 +28,10 @@ def dutch_by_default():
 @pytest.fixture(scope="session")
 def demo_file(tmp_path_factory):
     if shutil.which("ffmpeg") is None:
-        pytest.skip("FFmpeg ontbreekt")
+        pytest.skip("FFmpeg is missing")
     from tools.make_demo import has_flite, make_demo
     if not has_flite():
-        pytest.skip("FFmpeg zonder libflite")
+        pytest.skip("FFmpeg was built without libflite")
     return str(make_demo(tmp_path_factory.mktemp("demo") / "demo.mp4"))
 
 

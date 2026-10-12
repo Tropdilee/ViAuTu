@@ -34,9 +34,27 @@ the picture untouched. Built for real-world recordings: bodycams, dashcams, phon
 
 ## Installation
 
+### Installers (recommended)
+
+Download the installer for your system from the **Releases** page. Everything is included: Python, the
+models and (except in the .deb) FFmpeg.
+
+| System | File | How |
+|---|---|---|
+| Windows 10/11 | `ViAuTu-Studio-…-Windows-x64-Setup.exe` | Run it. SmartScreen: *More info → Run anyway* (the installer is not code-signed) |
+| macOS (Apple Silicon / Intel) | `ViAuTu-Studio-…-macOS-arm64.dmg` / `-x86_64.dmg` | Drag the app to Applications. First start: right-click → *Open* (not notarised) |
+| Debian, Ubuntu, Kali, Mint | `viautu-studio_…_amd64.deb` | `sudo apt install ./viautu-studio_…_amd64.deb` (also installs FFmpeg) |
+| Any Linux | `ViAuTu-Studio-…-x86_64.AppImage` | `chmod +x` the file and run it |
+
+Every installer passed the app's built-in self-test before it was published. You can run the same test
+on your machine: `viautu-studio --selftest`. To build the installers yourself, see
+[packaging/README.md](packaging/README.md).
+
+### From source
+
 You need **Python 3.10+** and **FFmpeg** (including `ffprobe`).
 
-### Linux (Ubuntu, Debian, Kali, Mint, Fedora, Arch)
+#### Linux (Ubuntu, Debian, Kali, Mint, Fedora, Arch)
 
 ```bash
 git clone <this repository> ViAuTu && cd ViAuTu
@@ -47,7 +65,7 @@ python main.py
 
 The script installs FFmpeg, Python venv support and `libxcb-cursor0` (needed by Qt 6.5+) when they are missing.
 
-### Windows
+#### Windows
 
 Double-click `setup_windows.bat`. It installs FFmpeg with `winget` when needed and creates the virtual environment.
 Then run:
@@ -57,12 +75,11 @@ Then run:
 python main.py
 ```
 
-### macOS
+#### macOS
 
 ```bash
-brew install ffmpeg
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+./setup_macos.sh            # installs FFmpeg via Homebrew, creates .venv
+source .venv/bin/activate
 python main.py
 ```
 
@@ -117,13 +134,14 @@ Strong reverberation and heavily distorted audio cannot be fully repaired either
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest -q          # ~470 tests, headless
-python -m pyflakes viautu tests tools main.py install.py
+python -m pyflakes viautu tests tools packaging main.py install.py
 python tools/make_demo.py demo.mp4   # synthetic "bad recording" for testing and screenshots
+python packaging/build.py            # installers for this platform (see packaging/README.md)
 ```
 
 The demo generator synthesises two voices (one loud, one distant) with FFmpeg's `flite`. It makes them
 quiet and muffled, adds noise and a door slam, then encodes at 8 kHz / 16 kbit/s. The tests check that the analysis finds
-each of those problems. CI runs on GitHub Actions (`.github/workflows/ci.yml`).
+each of those problems. CI runs on GitHub Actions: `ci.yml` (lint and tests) and `release.yml` (installers for all platforms).
 
 ```
 main.py                 start the app
@@ -136,7 +154,9 @@ viautu/
   quality.py            DNSMOS P.835 scoring
   dsp.py                filter responses (identical to FFmpeg's biquads), reference speech spectrum
   i18n.py               language switching; translations_en.py holds the English texts
+  selftest.py           headless self-test for installed builds (--selftest)
   models/               RNNoise and DNSMOS model files (see models/README.md)
+packaging/              installers: PyInstaller spec, build script, Inno Setup, icons
 tools/make_demo.py      synthetic demo recording
 tests/                  pytest suite
 ```

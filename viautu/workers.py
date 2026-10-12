@@ -1,4 +1,4 @@
-"""Achtergrondtaken (QThread), zodat de interface altijd soepel blijft."""
+"""Background tasks (QThread), so the interface always stays responsive."""
 
 import os
 import shutil
@@ -18,7 +18,7 @@ def _err(e):
 
 class AnalyzeWorker(QThread):
     progress = pyqtSignal(float)
-    done = pyqtSignal(object, object, object)       # analyse, aanbevolen instellingen, bevindingen
+    done = pyqtSignal(object, object, object)       # analysis, recommended settings, findings
     failed = pyqtSignal(str)
 
     def __init__(self, path):
@@ -38,7 +38,7 @@ class AnalyzeWorker(QThread):
 class TuneWorker(QThread):
     progress = pyqtSignal(float)
     log = pyqtSignal(str)
-    done = pyqtSignal(object, object)               # instellingen, rapport
+    done = pyqtSignal(object, object)               # settings, report
     failed = pyqtSignal(str)
 
     def __init__(self, path, analysis, base):
@@ -63,7 +63,7 @@ class TuneWorker(QThread):
 
 class PreviewWorker(QThread):
     rendered = pyqtSignal(str, str)
-    metrics = pyqtSignal(object, object)            # voor, na (dicts)
+    metrics = pyqtSignal(object, object)            # before, after (dicts)
     failed = pyqtSignal(str)
 
     def __init__(self, path, start, duration, settings, match, outdir, with_metrics=True):
@@ -138,11 +138,11 @@ class ExportWorker(QThread):
 
 
 class BatchWorker(QThread):
-    row_status = pyqtSignal(int, str, str)          # rij, status, kleur-niveau
+    row_status = pyqtSignal(int, str, str)          # row, status, colour level
     row_progress = pyqtSignal(int, float)
     overall = pyqtSignal(float)
     log = pyqtSignal(str)
-    finished_all = pyqtSignal(int, int)             # gelukt, mislukt
+    finished_all = pyqtSignal(int, int)             # succeeded, failed
 
     def __init__(self, jobs, base, ts, auto=True, fine=False, skip_existing=True):
         super().__init__()

@@ -1,7 +1,7 @@
-"""Objectieve spraakkwaliteit met DNSMOS P.835 (Microsoft, CC BY 4.0).
+"""Objective speech quality with DNSMOS P.835 (Microsoft, CC BY 4.0).
 
-Voorspelt hoe luisteraars spraak zouden beoordelen (1-5):
-  SIG = kwaliteit van de stem zelf, BAK = achtergrond, OVRL = totaal.
+Predicts how listeners would rate speech (1-5):
+  SIG = quality of the voice itself, BAK = background, OVRL = overall.
 """
 
 import importlib.util
@@ -42,7 +42,7 @@ def _polyfit(sig, bak, ovr):
 
 
 def normalize(x, level_db=-23.0):
-    """Zet het actieve (luidste helft) niveau op level_db: eerlijke vergelijking tussen varianten."""
+    """Sets the active (loudest half) level to level_db, for a fair comparison between variations."""
     x = np.asarray(x, dtype=np.float64)
     blk = 160
     n = len(x) // blk
@@ -60,11 +60,11 @@ def score_file(path):
 
 
 def score(audio16k, phases=4, hop_s=2.0):
-    """Geeft {'sig', 'bak', 'ovrl'} voor een 16 kHz mono float-signaal.
+    """Returns {'sig', 'bak', 'ovrl'} for a 16 kHz mono float signal.
 
-    Het model werkt met frames van 160 samples en de uitkomst hangt af van waar de framegrenzen
-    vallen (verschillen tot ±0.2). Daarom gemiddeld over `phases` verschuivingen binnen één frame.
-    Verschillen kleiner dan ±0.03 tussen varianten zijn ruis.
+    The model works on frames of 160 samples and its output depends on where the frame boundaries
+    fall (differences up to ±0.2). The score is therefore averaged over `phases` shifts within one
+    frame. Differences smaller than ±0.03 between variations are noise.
     """
     audio = np.asarray(audio16k, dtype=np.float32)
     if len(audio) < SR // 2:
@@ -77,7 +77,7 @@ def score(audio16k, phases=4, hop_s=2.0):
         shifted = audio[ph * 160 // phases:]
         hop = int(hop_s * SR)
         windows += [shifted[i: i + n] for i in range(0, max(len(shifted) - n, 0) + 1, hop)]
-    # Kleine batches: het netwerk gebruikt per venster veel werkgeheugen
+    # Small batches: the network needs a lot of memory per window
     session = _get_session()
     raw = []
     for i in range(0, len(windows), 8):

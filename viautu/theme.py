@@ -1,11 +1,11 @@
-"""Kleuren en stylesheet van ViAuTu Studio."""
+"""Colours and stylesheet of ViAuTu Studio."""
 
 from PyQt6.QtGui import QColor, QFont
 
-BG0 = "#0a0d13"      # venster
-BG1 = "#0f131b"      # panelen
-BG2 = "#151a24"      # kaarten
-BG3 = "#1c2230"      # invoervelden
+BG0 = "#0a0d13"      # window
+BG1 = "#0f131b"      # panels
+BG2 = "#151a24"      # cards
+BG3 = "#1c2230"      # input fields
 BG4 = "#252d3d"      # hover
 BORDER = "#232a38"
 BORDER_HI = "#334058"
@@ -13,7 +13,7 @@ TEXT = "#e8ebf2"
 TEXT_DIM = "#8a93a6"
 TEXT_FAINT = "#5b6478"
 ACCENT = "#37d6c0"    # turquoise
-ACCENT2 = "#7c8cff"   # violet-blauw
+ACCENT2 = "#7c8cff"   # violet blue
 OK = "#4ade80"
 WARN = "#f6b445"
 BAD = "#ff6b6b"
@@ -186,7 +186,7 @@ QMessageBox {{ background: {BG2}; }}
 
 
 def checkmark_css():
-    """Vinkje voor aangevinkte vakjes en menu-items (QSS kan alleen afbeeldingen uit bestanden laden)."""
+    """Checkmark for checked boxes and menu items (QSS can only load images from files)."""
     import os
     import tempfile
 

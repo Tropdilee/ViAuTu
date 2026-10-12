@@ -1,4 +1,4 @@
-"""Zelfgetekende widgets: schakelaars, schuifregelaars, golfvorm, spectrum/EQ, meters."""
+"""Custom-painted widgets: switches, sliders, waveform, spectrum/EQ, meters."""
 
 import math
 
@@ -15,7 +15,7 @@ from .dsp import chain_response_db, response_db, speech_reference_db
 from .i18n import tr
 
 
-# ------------------------------------------------------------------ algemene bouwstenen
+# ------------------------------------------------------------------ building blocks
 
 def label(text, name=None, wrap=False):
     lbl = QLabel(text)
@@ -45,7 +45,7 @@ def paint_logo(p: QPainter, rect: QRectF):
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QBrush(g))
     p.drawRoundedRect(rect, r, r)
-    # Golfvorm-staafjes, middelste hoger: een stem die opklaart
+    # Waveform bars, highest in the middle: a voice coming through clearly
     heights = [0.22, 0.42, 0.68, 0.9, 0.62, 0.38, 0.2]
     n = len(heights)
     bw = rect.width() * 0.075
@@ -82,7 +82,7 @@ class Logo(QWidget):
 
 
 class ToggleSwitch(QAbstractButton):
-    """Geanimeerde aan/uit-schakelaar."""
+    """Animated on/off switch."""
 
     def __init__(self, checked=True, parent=None):
         super().__init__(parent)
@@ -148,7 +148,7 @@ class ToggleSwitch(QAbstractButton):
 
 
 class ParamSlider(QWidget):
-    """Label + schuifregelaar + waardeveld, optioneel logaritmisch (frequenties)."""
+    """Label + slider + value field, optionally logarithmic (frequencies)."""
 
     valueChanged = pyqtSignal(float)
 
@@ -224,7 +224,7 @@ class ParamSlider(QWidget):
 
 
 class ModuleCard(QFrame):
-    """Inklapbare modulekaart met aan/uit-schakelaar, zoals een plug-in in een effectketen."""
+    """Collapsible module card with an on/off switch, like a plug-in in an effects chain."""
 
     toggled = pyqtSignal(bool)
 
@@ -322,10 +322,10 @@ class Chip(QFrame):
         self.lbl.setText(t)
 
 
-# ------------------------------------------------------------------ metertegel
+# ------------------------------------------------------------------ meter tile
 
 class MetricTile(QWidget):
-    """Voor/na-meter met schaalbalk."""
+    """Before/after meter with a scale bar."""
 
     def __init__(self, title, unit, lo, hi, good="higher", decimals=1, tip=""):
         super().__init__()
@@ -405,7 +405,7 @@ class MetricTile(QWidget):
             p.setPen(T.qc(T.TEXT_FAINT))
             p.drawText(QRectF(pad, 58, r.width() - 2 * pad, 16), Qt.AlignmentFlag.AlignLeft, tr("bron"))
 
-        # schaalbalk
+        # scale bar
         by = r.height() - 18
         bar = QRectF(pad, by, r.width() - 2 * pad, 4)
         p.setPen(Qt.PenStyle.NoPen)
@@ -437,10 +437,10 @@ class MetricTile(QWidget):
             p.drawEllipse(QPointF(xpos(main), by + 2), 5, 5)
 
 
-# ------------------------------------------------------------------ golfvorm
+# ------------------------------------------------------------------ waveform
 
 class WaveformView(QWidget):
-    """Overzicht van de hele opname: golfvorm, spraakdelen, previewvenster en afspeelkop."""
+    """Overview of the whole recording: waveform, speech regions, preview window and playhead."""
 
     previewMoved = pyqtSignal(float)
     seekRequested = pyqtSignal(float)
@@ -532,15 +532,15 @@ class WaveformView(QWidget):
         if self._cache is None or self._cache[0] != pr:
             self._build()
         _, path = self._cache
-        # spraakdelen
+        # speech regions
         for s, e in self.segments:
             x0, x1 = self._x(s), self._x(e)
             p.fillRect(QRectF(x0, pr.top(), max(x1 - x0, 1), pr.height()), T.qc(T.ACCENT, 14))
             p.fillRect(QRectF(x0, pr.bottom() + 3, max(x1 - x0, 1), 3), T.qc(T.ACCENT, 170))
-        # middenlijn
+        # centre line
         p.setPen(QPen(T.qc(T.BORDER_HI), 1))
         p.drawLine(QPointF(pr.left(), pr.center().y()), QPointF(pr.right(), pr.center().y()))
-        # golfvorm
+        # waveform
         g = QLinearGradient(QPointF(0, pr.top()), QPointF(0, pr.bottom()))
         g.setColorAt(0.0, T.qc(T.ACCENT2, 150))
         g.setColorAt(0.5, T.qc(T.ACCENT, 110))
@@ -548,7 +548,7 @@ class WaveformView(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(g))
         p.drawPath(path)
-        # previewvenster
+        # preview window
         x0, x1 = self._x(self.preview_start), self._x(min(self.preview_start + self.preview_len, self.duration))
         win = QRectF(x0, pr.top() - 14, max(x1 - x0, 2), pr.height() + 14)
         p.save()
@@ -570,7 +570,7 @@ class WaveformView(QWidget):
         p.setPen(T.qc(T.ACCENT))
         p.drawText(QRectF(x0 + 7, pr.top() - 14, 200, 14), Qt.AlignmentFlag.AlignVCenter,
                    tr("PREVIEW · {s} s").format(s=f"{self.preview_len:.0f}"))
-        # afspeelkop
+        # playhead
         if self.playhead is not None:
             x = self._x(self.playhead)
             p.setPen(QPen(T.qc("#ffffff", 50), 6))
@@ -580,7 +580,7 @@ class WaveformView(QWidget):
         if self.hover_x is not None and self._drag is None:
             p.setPen(QPen(T.qc(T.TEXT_DIM, 120), 1, Qt.PenStyle.DotLine))
             p.drawLine(QPointF(self.hover_x, pr.top()), QPointF(self.hover_x, pr.bottom()))
-        # tijdas
+        # time axis
         f.setBold(False)
         f.setPointSizeF(7.5)
         p.setFont(f)
@@ -594,7 +594,7 @@ class WaveformView(QWidget):
                        f"{int(t // 60)}:{int(t % 60):02d}")
             t += step
         if self.display_gain_db > 3:
-            # aan de kant tegenover het previewvenster, zodat ze niet overlappen
+            # on the side opposite the preview window, so they do not overlap
             right = (x0 + x1) / 2 < pr.center().x()
             box = QRectF(pr.right() - 260, 3, 260, 14) if right else QRectF(pr.left(), 3, 260, 14)
             p.drawText(box, Qt.AlignmentFlag.AlignRight if right else Qt.AlignmentFlag.AlignLeft,
@@ -647,7 +647,7 @@ BAND_LIMITS = [(40, 600), (120, 1500), (700, 8000), (2000, 16000)]
 
 
 class SpectrumEqView(QWidget):
-    """Spectrum van de spraak met een interactieve EQ-curve (sleepbare knooppunten)."""
+    """Speech spectrum with an interactive EQ curve (draggable nodes)."""
 
     edited = pyqtSignal()
     editFinished = pyqtSignal()
@@ -681,7 +681,7 @@ class SpectrumEqView(QWidget):
             self.bandwidth = a.bandwidth_hz
         self.update()
 
-    # coördinaten
+    # coordinates
     def _plot(self):
         return QRectF(self.rect()).adjusted(44, 30, -46, -24)
 
@@ -703,7 +703,7 @@ class SpectrumEqView(QWidget):
         pr = self._plot()
         return (pr.center().y() - y) / (pr.height() / 2) * self.eq_range
 
-    def _sy(self, db):        # spectrum-as: 0 dB bovenaan, -72 onderaan
+    def _sy(self, db):        # spectrum axis: 0 dB at the top, -72 at the bottom
         pr = self._plot()
         return pr.top() + (-db) / 72.0 * pr.height()
 
@@ -731,7 +731,7 @@ class SpectrumEqView(QWidget):
                 best, bd = n[0], d
         return best
 
-    # tekenen
+    # painting
     def _curve_path(self, freqs, values, ymap):
         path = QPainterPath()
         first = True
@@ -765,7 +765,7 @@ class SpectrumEqView(QWidget):
         small.setPointSizeF(7.5)
         p.setFont(small)
 
-        # raster
+        # grid
         for f in (20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000):
             if f > self.fmax * 1.001:
                 continue
@@ -788,7 +788,7 @@ class SpectrumEqView(QWidget):
                        f"{db}")
 
         s = self.settings
-        # gebied zonder signaal in de bron
+        # region without signal in the source
         if self.bandwidth and self.bandwidth < self.fmax * 0.9:
             x = self._fx(self.bandwidth)
             area = QRectF(x, pr.top(), pr.right() - x, pr.height())
@@ -816,7 +816,7 @@ class SpectrumEqView(QWidget):
                 p.setPen(QPen(T.qc(T.TEXT_FAINT, 140), 1))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(line)
-            # referentie-spraakspectrum
+            # reference speech spectrum
             ref = speech_reference_db(freqs)
             core = (freqs > 250) & (freqs < 2500)
             if np.any(core):
@@ -853,7 +853,7 @@ class SpectrumEqView(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(T.qc("#ffffff", 16))
             p.drawPath(fill)
-            # afzonderlijke band bij hover/slepen
+            # single band while hovering/dragging
             active = self.drag if self.drag is not None else self.hover
             if isinstance(active, int):
                 b = s.eq_bands[active]
@@ -892,7 +892,7 @@ class SpectrumEqView(QWidget):
             if info is not None:
                 self._draw_tooltip(p, info)
 
-        # legenda
+        # legend
         p.setFont(small)
         x = pr.left()
         items = [(T.ACCENT, tr("Spraak (bron)"), Qt.PenStyle.SolidLine),
@@ -942,7 +942,7 @@ class SpectrumEqView(QWidget):
         p.setPen(T.qc(T.TEXT))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
 
-    # interactie
+    # interaction
     def mouseMoveEvent(self, e):
         pos = e.position()
         s = self.settings

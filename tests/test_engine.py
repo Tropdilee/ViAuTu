@@ -48,7 +48,7 @@ def test_chain_is_valid_ffmpeg(variant):
 def test_default_output_path():
     assert engine.default_output_path("/a/clip.MP4") == "/a/clip_verbeterd.mp4"
     assert engine.default_output_path("/a/clip.mov").endswith("clip_verbeterd.mov")
-    assert engine.default_output_path("/a/clip.avi").endswith("clip_verbeterd.mkv")   # copy-veilig
+    assert engine.default_output_path("/a/clip.avi").endswith("clip_verbeterd.mkv")   # stream-copy safe
 
 
 @needs_ffmpeg

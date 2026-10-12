@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=ViAuTu Studio
+GenericName=Speech enhancer
+GenericName[nl]=Spraakverbeteraar
+Comment=Make speech in videos intelligible
+Comment[nl]=Spraak in video's verstaanbaar maken
+Exec=viautu-studio %f
+Icon=viautu-studio
+Terminal=false
+Categories=AudioVideo;Audio;Video;AudioVideoEditing;
+Keywords=speech;voice;audio;video;noise;loudness;transcription;spraak;geluid;ruis;
+MimeType=video/mp4;video/x-matroska;video/quicktime;video/x-msvideo;video/webm;video/mpeg;video/x-ms-wmv;video/3gpp;video/mp2t;audio/x-wav;audio/wav;audio/mpeg;audio/mp4;audio/aac;audio/flac;audio/ogg;
+StartupWMClass=viautu-studio

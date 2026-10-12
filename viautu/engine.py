@@ -1,4 +1,4 @@
-"""FFmpeg-aansturing: filterketen bouwen, preview renderen, video verwerken, transcriberen."""
+"""FFmpeg control: build the filter chain, render previews, process videos, transcribe."""
 
 import functools
 import json
@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -17,13 +18,31 @@ from .settings import ChainSettings, TranscribeSettings
 MODELS_DIR = Path(__file__).resolve().parent / "models"
 RNN_MODELS = {"std": "Spraak · Xiph RNNoise (standaard)", "cb": "Opnameruis · GregorR conjoined-burgers"}
 
-# Containers waarin vrijwel elke videocodec ongewijzigd (copy) past
+# Containers that accept almost any video codec unchanged (stream copy)
 COPY_SAFE_SUFFIXES = {".mp4", ".m4v", ".mov", ".mkv"}
 
 PROGRESS_KEYS = {
     "frame", "fps", "bitrate", "total_size", "out_time_us", "out_time_ms", "out_time",
     "dup_frames", "drop_frames", "speed", "progress",
 }
+
+
+# A windowed app on Windows would otherwise flash a console window for every ffmpeg call
+NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
+
+def use_bundled_ffmpeg():
+    """Puts the FFmpeg that ships with the installers (if any) in front of PATH."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    folder = base / "ffmpeg"
+    if (folder / exe).is_file() and str(folder) not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
+        return str(folder)
+    return None
+
+
+use_bundled_ffmpeg()
 
 
 class Cancelled(Exception):
@@ -37,7 +56,8 @@ def ffmpeg_available():
 @functools.lru_cache(maxsize=1)
 def has_soxr():
     try:
-        out = subprocess.run(["ffmpeg", "-hide_banner", "-buildconf"], capture_output=True, text=True).stdout
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-buildconf"], capture_output=True, text=True,
+                             **NO_WINDOW).stdout
         return "libsoxr" in out
     except OSError:
         return False
@@ -56,7 +76,7 @@ def default_output_path(input_path):
 def probe(path):
     res = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
-        capture_output=True, text=True,
+        capture_output=True, text=True, **NO_WINDOW,
     )
     if res.returncode != 0:
         raise RuntimeError(tr("ffprobe kan dit bestand niet lezen:") + "\n" + res.stderr.strip())
@@ -92,7 +112,7 @@ def probe(path):
 
 
 def decode_audio(path, sample_rate, start=0.0, duration=None, mono=True):
-    """Decodeert audio naar een float32 numpy-array."""
+    """Decodes audio into a float32 numpy array."""
     cmd = ["ffmpeg", "-nostdin", "-v", "error"]
     if start:
         cmd += ["-ss", f"{start:.3f}"]
@@ -102,25 +122,25 @@ def decode_audio(path, sample_rate, start=0.0, duration=None, mono=True):
     if mono:
         cmd += ["-ac", "1"]
     cmd += ["-ar", str(sample_rate), "-f", "f32le", "-"]
-    res = subprocess.run(cmd, capture_output=True)
+    res = subprocess.run(cmd, capture_output=True, **NO_WINDOW)
     if res.returncode != 0:
         raise RuntimeError(tr("Audio decoderen mislukt:") + "\n" + res.stderr.decode(errors="replace").strip())
     return np.frombuffer(res.stdout, dtype=np.float32).copy()
 
 
-# ---------------------------------------------------------------- filterketen
+# ---------------------------------------------------------------- filter chain
 
 def _db_to_lin(db):
     return 10 ** (db / 20.0)
 
 
 def _g(x):
-    """Compacte getalnotatie voor filterparameters."""
+    """Compact number formatting for filter parameters."""
     return f"{x:.6g}"
 
 
 def build_chain(s: ChainSettings):
-    """Bouwt de FFmpeg-filterketen (lijst van filters) in een vaste, professionele volgorde."""
+    """Builds the FFmpeg filter chain (a list of filters) in a fixed, professional order."""
     f = []
     resampler = f"aresample={s.sample_rate}"
     if has_soxr():
@@ -128,7 +148,7 @@ def build_chain(s: ChainSettings):
     f.append(resampler)
     f.append("aformat=sample_fmts=flt" + (":channel_layouts=mono" if s.mono else ""))
 
-    # 1. Reparatie (vóór versterking, zodat clipping-detectie klopt)
+    # 1. Repair (before gain, so clipping detection sees the original levels)
     if s.declip:
         f.append("adeclip")
     if abs(s.pre_gain_db) >= 0.05:
@@ -136,7 +156,7 @@ def build_chain(s: ChainSettings):
     if s.declick:
         f.append("adeclick")
 
-    # 2. Laag afsnijden en brom
+    # 2. Low cut and hum
     if s.highpass_enabled:
         hp = f"highpass=f={_g(s.highpass_hz)}:p=2:t=q:w=0.707"
         f.append(hp)
@@ -149,14 +169,14 @@ def build_chain(s: ChainSettings):
             if fh < nyquist * 0.9:
                 f.append(f"bandreject=f={_g(fh)}:t=q:w=15")
 
-    # 3. Ruisonderdrukking
+    # 3. Noise reduction
     mode = s.denoise_mode
     if mode in ("rnn", "rnn+fft") and s.rnn_model in rnn_models_available():
         f.append(f"arnndn=m={s.rnn_model}.rnnn:mix={_g(min(max(s.rnn_mix, 0.0), 1.0))}")
     elif mode == "rnn+fft":
         mode = "fft"
     elif mode == "rnn":
-        mode = "fft"  # model ontbreekt: terugvallen op spectraal
+        mode = "fft"  # model missing: fall back to spectral
     if mode in ("fft", "rnn+fft"):
         nr = min(max(s.fft_reduction_db, 0.5), 60.0)
         nf = min(max(s.noise_floor_db, -80.0), -20.0)
@@ -176,7 +196,7 @@ def build_chain(s: ChainSettings):
             name = {"peak": "equalizer", "lowshelf": "lowshelf", "highshelf": "highshelf"}[b.kind]
             f.append(f"{name}=f={_g(b.freq)}:t=q:w={_g(b.q)}:g={_g(b.gain)}")
 
-    # 5. Dynamiek
+    # 5. Dynamics
     if s.limiter_enabled:
         lim = min(max(_db_to_lin(s.limiter_ceiling_db), 0.0625), 1.0)
         f.append(f"alimiter=limit={_g(lim)}:attack=1:release=60:level=0")
@@ -196,7 +216,7 @@ def build_chain(s: ChainSettings):
         exp = 1.5 + strength * 23.5
         f.append(f"speechnorm=e={_g(exp)}:c=2:r=0.0002:f=0.001:p=0.9:t={_g(lev_thr)}:l=1")
 
-    # 6. Kleur
+    # 6. Colour
     if s.deesser_enabled:
         f.append(f"deesser=i={_g(min(max(s.deesser_intensity, 0), 1))}:m=0.5:f=0.5")
     if s.exciter_enabled:
@@ -211,10 +231,10 @@ def chain_string(s: ChainSettings):
     return ",".join(build_chain(s))
 
 
-# ---------------------------------------------------------------- ffmpeg uitvoeren
+# ---------------------------------------------------------------- running ffmpeg
 
 class FFmpegRunner:
-    """Voert ffmpeg uit met voortgang en annuleermogelijkheid."""
+    """Runs ffmpeg with progress reporting and cancellation."""
 
     def __init__(self, log=None):
         self.log = log or (lambda text: None)
@@ -237,7 +257,7 @@ class FFmpegRunner:
                "-progress", "pipe:1", "-nostats"] + [str(a) for a in args]
         self._proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            encoding="utf-8", errors="replace", bufsize=1, cwd=str(MODELS_DIR),
+            encoding="utf-8", errors="replace", bufsize=1, cwd=str(MODELS_DIR), **NO_WINDOW,
         )
         captured = []
         for line in self._proc.stdout:
@@ -275,7 +295,7 @@ class FFmpegRunner:
         data = json.loads(match.group(0))
         try:
             if not np.isfinite(float(data["input_i"])) or float(data["input_i"]) < -70:
-                return None   # (bijna) stilte: niet normaliseren
+                return None   # (near) silence: do not normalise
         except (TypeError, ValueError):
             return None
         return data
@@ -303,11 +323,11 @@ def final_audio_filter(measured, s: ChainSettings):
 # ---------------------------------------------------------------- preview
 
 def render_preview(runner, input_path, start, duration, s: ChainSettings, workdir, match_loudness=True):
-    """Rendert origineel en bewerkt fragment als 16-bit wav, beide klaar om af te spelen."""
+    """Renders the original and processed excerpt as 16-bit wav files, both ready to play."""
     src_raw = os.path.join(workdir, "a_raw.wav")
     proc_raw = os.path.join(workdir, "b_raw.wav")
-    src_out = os.path.join(workdir, "preview_origineel.wav")
-    proc_out = os.path.join(workdir, "preview_bewerkt.wav")
+    src_out = os.path.join(workdir, "preview_original.wav")
+    proc_out = os.path.join(workdir, "preview_processed.wav")
     seek = ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(input_path), "-map", "0:a:0", "-vn"]
 
     runner.run(seek + ["-af", f"aresample={s.sample_rate},aformat=channel_layouts=mono",
@@ -326,11 +346,11 @@ def render_preview(runner, input_path, start, duration, s: ChainSettings, workdi
     return src_out, proc_out
 
 
-# ---------------------------------------------------------------- volledige verwerking
+# ---------------------------------------------------------------- full processing
 
 def process_video(runner, input_path, output_path, s: ChainSettings, ts: TranscribeSettings,
                   progress=None, stage=None):
-    """Volledige pijplijn. Geeft (output_path, transcript_paths) terug."""
+    """Full pipeline. Returns (output_path, transcript_paths)."""
     input_path = str(Path(input_path).resolve())
     output_path = str(Path(output_path).resolve())
     if Path(input_path) == Path(output_path):

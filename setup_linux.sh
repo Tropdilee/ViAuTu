@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
+# Sets up ViAuTu Studio from source on Linux: system packages, a virtual environment (.venv) and the
+# Python packages. Prefer the .deb or AppImage from the releases page if you just want to use the app.
 set -e
 
-echo "=== Setup ViAuTu Studio - Linux ==="
+echo "=== Setting up ViAuTu Studio - Linux ==="
 
 if ! command -v python3 >/dev/null 2>&1; then
-  echo "Python 3 ontbreekt. Installeer Python 3.10 of hoger."
+  echo "Python 3 is missing. Install Python 3.10 or newer."
   exit 1
 fi
 
@@ -12,7 +14,7 @@ if [ -f /etc/os-release ]; then
   . /etc/os-release
 fi
 
-# Kali, Mint, Pop!_OS enz. hebben een eigen ID maar ID_LIKE=debian/ubuntu/arch
+# Kali, Mint, Pop!_OS etc. have their own ID but ID_LIKE=debian/ubuntu/arch
 DISTRO=" ${ID:-} ${ID_LIKE:-} "
 
 need_ffmpeg=0
@@ -23,14 +25,14 @@ need_venv=0
 if ! python3 -m venv --help >/dev/null 2>&1 || ! python3 -c "import ensurepip" >/dev/null 2>&1; then
   need_venv=1
 fi
-# Qt 6.5+ heeft libxcb-cursor nodig voor het venster ("could not load the Qt platform plugin xcb")
+# Qt 6.5+ needs libxcb-cursor for its window ("could not load the Qt platform plugin xcb")
 need_qt=0
 if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p 2>/dev/null | grep -q "libxcb-cursor.so.0"; then
   need_qt=1
 fi
 
 if [ "$need_ffmpeg" = 1 ] || [ "$need_venv" = 1 ] || [ "$need_qt" = 1 ]; then
-  echo "FFmpeg, Python venv en/of Qt-bibliotheken ontbreken; installatie starten..."
+  echo "FFmpeg, Python venv and/or Qt libraries are missing; installing..."
 
   case "$DISTRO" in
     *" debian "*|*" ubuntu "*)
@@ -44,7 +46,7 @@ if [ "$need_ffmpeg" = 1 ] || [ "$need_venv" = 1 ] || [ "$need_qt" = 1 ]; then
       sudo pacman -Sy --noconfirm ffmpeg python-pip xcb-util-cursor
       ;;
     *)
-      echo "Onbekende distributie (${ID:-onbekend}). Installeer FFmpeg en Python venv handmatig."
+      echo "Unknown distribution (${ID:-unknown}). Install FFmpeg and Python venv manually."
       exit 1
       ;;
   esac
@@ -59,7 +61,7 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 
 echo
-echo "=== Installatie voltooid ==="
-echo "Start de app met:"
+echo "=== Setup complete ==="
+echo "Start the app with:"
 echo "  source .venv/bin/activate"
 echo "  python main.py"

@@ -1,3 +1,3 @@
-"""ViAuTu Studio - spraak in video's verstaanbaar maken."""
+"""ViAuTu Studio - make speech in videos intelligible."""
 
-__version__ = "3.0"
+__version__ = "3.0.0"

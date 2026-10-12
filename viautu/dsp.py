@@ -1,9 +1,9 @@
-"""Filterresponsies (identiek aan FFmpeg's RBJ-biquads) en referentiespectrum van spraak."""
+"""Filter responses (identical to FFmpeg's RBJ biquads) and the reference speech spectrum."""
 
 import numpy as np
 
-# Standaard spraakspectrum (ANSI S3.5-1997 / SII, normale stemsterkte), dB per Hz
-# per 1/3-octaafband. Onder 160 Hz geëxtrapoleerd.
+# Standard speech spectrum (ANSI S3.5-1997 / SII, normal vocal effort), dB per Hz
+# per 1/3-octave band. Extrapolated below 160 Hz.
 SPEECH_REF_FREQS = np.array([
     100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250,
     1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000,
@@ -15,13 +15,13 @@ SPEECH_REF_DB = np.array([
 
 
 def speech_reference_db(freqs):
-    """Referentie-spraakspectrum (dB/Hz) geïnterpoleerd op log-frequentie."""
+    """Reference speech spectrum (dB/Hz), interpolated on a log-frequency axis."""
     f = np.clip(np.asarray(freqs, dtype=float), SPEECH_REF_FREQS[0], SPEECH_REF_FREQS[-1])
     return np.interp(np.log10(f), np.log10(SPEECH_REF_FREQS), SPEECH_REF_DB)
 
 
 def biquad(kind, f0, fs, gain_db=0.0, q=0.707):
-    """RBJ-cookbook coëfficiënten, zoals FFmpeg ze gebruikt met width_type=q."""
+    """RBJ cookbook coefficients, as FFmpeg uses them with width_type=q."""
     f0 = min(max(f0, 1.0), fs * 0.499)
     A = 10 ** (gain_db / 40.0)
     w0 = 2 * np.pi * f0 / fs
@@ -61,7 +61,7 @@ def response_db(kind, f0, fs, freqs, gain_db=0.0, q=0.707):
 
 
 def chain_response_db(settings, freqs, fs=48000):
-    """Totale frequentierespons van filters + EQ (zonder dynamiek)."""
+    """Total frequency response of filters + EQ (dynamics excluded)."""
     total = np.zeros(len(freqs))
     if settings.highpass_enabled:
         n = 2 if settings.highpass_steep else 1

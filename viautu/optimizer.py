@@ -1,4 +1,4 @@
-"""AI-fijnafstemming: varianten van de instellingen beoordelen met DNSMOS en de beste kiezen."""
+"""AI tuning: rate variations of the settings with DNSMOS and keep the best one."""
 
 import subprocess
 from dataclasses import dataclass, field
@@ -7,7 +7,7 @@ import numpy as np
 
 from . import quality
 from .i18n import tr
-from .engine import MODELS_DIR, Cancelled, chain_string, rnn_models_available
+from .engine import MODELS_DIR, NO_WINDOW, Cancelled, chain_string, rnn_models_available
 
 
 @dataclass
@@ -26,7 +26,7 @@ class TuneReport:
     evaluations: int = 0
 
 
-PREROLL = 2.0   # adaptieve filters (leveler, ruisvolger) eerst laten inregelen
+PREROLL = 2.0   # let adaptive filters (leveler, noise tracker) settle first
 
 
 def _render(input_path, start, duration, chain, cancelled):
@@ -36,7 +36,7 @@ def _render(input_path, start, duration, chain, cancelled):
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{start - pre:.3f}", "-t", f"{duration + pre:.3f}",
            "-i", str(input_path), "-map", "0:a:0", "-vn", "-af", f"{chain},aresample=16000",
            "-ac", "1", "-f", "f32le", "-"]
-    res = subprocess.run(cmd, capture_output=True, cwd=str(MODELS_DIR))
+    res = subprocess.run(cmd, capture_output=True, cwd=str(MODELS_DIR), **NO_WINDOW)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.decode(errors="replace").strip()[-400:])
     x = np.frombuffer(res.stdout, dtype=np.float32)[int(pre * 16000):]
@@ -48,7 +48,7 @@ def robust_score(x):
 
 
 def fine_tune(input_path, analysis, base, progress=None, log=None, cancelled=lambda: False):
-    """Coördinaatsgewijze zoektocht rond de aanbevolen instellingen. Geeft (settings, report)."""
+    """Coordinate-wise search around the recommended settings. Returns (settings, report)."""
     log = log or (lambda t: None)
     if not quality.available():
         raise RuntimeError(tr("DNSMOS-model of onnxruntime ontbreekt."))
@@ -92,7 +92,7 @@ def fine_tune(input_path, analysis, base, progress=None, log=None, cancelled=lam
                 best, best_score, winner_label = cand, sc, label
         report.steps.append(TuneStep(step_name, winner_label, dict(best_score)))
 
-    # 1. Ruisonderdrukking: grootste invloed op zowel stem (SIG) als achtergrond (BAK)
+    # 1. Noise reduction: the largest effect on both voice (SIG) and background (BAK)
     dn = []
 
     def set_dn(mode, **kw):
@@ -111,7 +111,7 @@ def fine_tune(input_path, analysis, base, progress=None, log=None, cancelled=lam
             dn.append(("neuraal + spectraal", set_dn("rnn+fft", rnn_model="std", rnn_mix=1.0, fft_reduction_db=8.0)))
     try_variants("Ruisonderdrukking", dn)
 
-    # 2. Presence (verstaanbaarheid)
+    # 2. Presence (intelligibility)
     p = best.eq_bands[2].gain
 
     def set_pres(g):
@@ -119,12 +119,12 @@ def fine_tune(input_path, analysis, base, progress=None, log=None, cancelled=lam
             s.eq_bands[2].gain = g
         return f
 
-    # DNSMOS meet beleefde kwaliteit, niet verstaanbaarheid: presence mag daarom hooguit tot 60% van de
-    # aanbeveling zakken, zodat de AI medeklinkers niet 'wegpoetst' voor een zachtere klank.
+    # DNSMOS measures perceived quality, not intelligibility. So presence may drop to at most 60% of the
+    # recommendation; the AI must not polish away consonants in favour of a softer sound.
     lower = round(max(p * 0.6, p - 3, 0), 1)
     try_variants("Presence", [(f"{g:+.1f} dB", set_pres(g)) for g in sorted({lower, min(p + 3, 12)}) if g != p])
 
-    # 3. Modder en body
+    # 3. Mud and body
     variants = []
     if best.eq_bands[1].gain < 0:
         variants.append(("modder-correctie uit", lambda s: setattr(s.eq_bands[1], "gain", 0.0)))
@@ -135,7 +135,7 @@ def fine_tune(input_path, analysis, base, progress=None, log=None, cancelled=lam
         variants.append(("body-correctie uit", lambda s: setattr(s.eq_bands[0], "gain", 0.0)))
     try_variants("Klankbalans", variants)
 
-    # 4. Dynamiek
+    # 4. Dynamics
     try_variants("Dynamiek", [
         ("compressor uit", lambda s: setattr(s, "comp_enabled", False)),
         ("leveler zachter", lambda s: setattr(s, "leveler_strength", max(s.leveler_strength - 25, 10))),

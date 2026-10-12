@@ -1,7 +1,7 @@
-"""Engelse vertalingen. Sleutel = Nederlandse brontekst (exact zoals in tr(...))."""
+"""English translations. Key = the Dutch source text, exactly as passed to tr(...)."""
 
 EN = {
-    # --- analyse: bevindingen
+    # --- analysis: findings
     "Dit bestand bevat geen audiospoor.": "This file has no audio track.",
     "Audiospoor is te kort om te analyseren.": "The audio track is too short to analyse.",
     "Weinig achtergrondruis": "Little background noise",
@@ -70,7 +70,7 @@ EN = {
     "Neurale + spectrale ruisonderdrukking. Volledig herstel is niet altijd mogelijk.":
         "Neural + spectral noise reduction. Full recovery is not always possible.",
 
-    # --- hoofdvenster
+    # --- main window
     "Sleep een video hierheen of klik op Openen": "Drop a video here or click Open",
     "Analyseren…": "Analysing…",
     "Analyse mislukt": "Analysis failed",
@@ -164,7 +164,7 @@ EN = {
     "Klaar": "Ready",
     "Annuleren": "Cancel",
 
-    # --- menubalk
+    # --- menu bar
     "&Bestand": "&File",
     "Openen…": "Open…",
     "Recent geopend": "Open recent",
@@ -241,7 +241,7 @@ EN = {
         "After the analysis, an AI model for speech quality (DNSMOS) can listen to variations of the settings and "
         "pick the best: noise reduction, presence, tonal balance and dynamics.",
 
-    # --- keten
+    # --- chain
     "Versterking": "Gain",
     "Naar mono mixen (aanbevolen voor spraak)": "Mix to mono (recommended for speech)",
     "Declipper — herstelt afgekapte pieken": "Declipper — restores clipped peaks",
@@ -456,7 +456,7 @@ EN = {
     "leveler zachter": "leveler gentler",
     "aanbevolen": "recommended",
 
-    # --- grafieken
+    # --- graphs
     "Open een video om de golfvorm te zien": "Open a video to see the waveform",
     "sleep knooppunten · scroll = Q · dubbelklik = 0 dB · rechtsklik = aan/uit":
         "drag nodes · scroll = Q · double-click = 0 dB · right-click = on/off",
@@ -471,7 +471,7 @@ EN = {
     "weergave versterkt +{db} dB": "display boosted +{db} dB",
     "geen signaal in bron boven {k} kHz": "no signal in source above {k} kHz",
 
-    # --- presets, banden, modellen, talen
+    # --- presets, bands, models, languages
     "Gebalanceerd & Helder": "Balanced & Clear",
     "Klassieke Directe Boost": "Classic Direct Boost",
     "Extra Muziekonderdrukking": "Extra Music Suppression",

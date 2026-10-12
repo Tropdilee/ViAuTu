@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Maakt een synthetische 'slechte' demo-opname (geen privé-materiaal) voor screenshots en tests.
+"""Creates a synthetic 'bad' demo recording (no private material) for screenshots and tests.
 
-Twee stemmen (één luid, één zacht en ver weg), gedempt, erg zacht, met wat ruis, een deurklap,
-8 kHz en 16 kbit/s AAC - vergelijkbaar met opnames van een bodycam of dashcam.
+Two voices (one loud, one quiet and far away), muffled, very quiet, with some noise, a door slam,
+8 kHz and 16 kbit/s AAC - similar to bodycam or dashcam recordings.
 
-Gebruik:  python tools/make_demo.py demo.mp4
-Vereist FFmpeg met libflite (standaard in de Ubuntu/Debian/Kali-pakketten).
+Usage:  python tools/make_demo.py demo.mp4
+Requires FFmpeg with libflite (standard in the Ubuntu/Debian/Kali packages).
 """
 
 import subprocess
@@ -51,5 +51,5 @@ def make_demo(path, video=True):
 
 if __name__ == "__main__":
     if not has_flite():
-        sys.exit("FFmpeg mist libflite (filter 'flite').")
+        sys.exit("FFmpeg lacks libflite (filter 'flite').")
     print(make_demo(sys.argv[1] if len(sys.argv) > 1 else "demo.mp4"))

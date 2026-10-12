@@ -36,9 +36,27 @@ telefoons, vergaderingen en interviews.
 
 ## Installatie
 
+### Installatieprogramma's (aanbevolen)
+
+Download het installatieprogramma voor je systeem van de pagina **Releases**. Alles zit erin: Python, de
+modellen en (behalve in de .deb) FFmpeg.
+
+| Systeem | Bestand | Zo werkt het |
+|---|---|---|
+| Windows 10/11 | `ViAuTu-Studio-…-Windows-x64-Setup.exe` | Uitvoeren. SmartScreen: *Meer info → Toch uitvoeren* (het installatieprogramma is niet digitaal ondertekend) |
+| macOS (Apple Silicon / Intel) | `ViAuTu-Studio-…-macOS-arm64.dmg` / `-x86_64.dmg` | Sleep de app naar Programma's. Eerste keer: rechtsklik → *Open* (niet genotariseerd) |
+| Debian, Ubuntu, Kali, Mint | `viautu-studio_…_amd64.deb` | `sudo apt install ./viautu-studio_…_amd64.deb` (installeert ook FFmpeg) |
+| Elke Linux | `ViAuTu-Studio-…-x86_64.AppImage` | Maak het bestand uitvoerbaar met `chmod +x` en start het |
+
+Elk installatieprogramma heeft vóór publicatie de ingebouwde zelftest van de app doorstaan. Je kunt dezelfde
+test op je eigen computer draaien: `viautu-studio --selftest`. Zelf bouwen: zie
+[packaging/README.md](packaging/README.md).
+
+### Vanaf de broncode
+
 Nodig: **Python 3.10+** en **FFmpeg** (inclusief `ffprobe`).
 
-### Linux (Ubuntu, Debian, Kali, Mint, Fedora, Arch)
+#### Linux (Ubuntu, Debian, Kali, Mint, Fedora, Arch)
 
 ```bash
 git clone <deze repository> ViAuTu && cd ViAuTu
@@ -49,7 +67,7 @@ python main.py
 
 Het script installeert FFmpeg, ondersteuning voor Python venv en `libxcb-cursor0` (nodig voor Qt 6.5+) als die ontbreken.
 
-### Windows
+#### Windows
 
 Dubbelklik op `setup_windows.bat`. Het installeert zo nodig FFmpeg via `winget` en maakt de virtuele omgeving aan.
 Start daarna:
@@ -59,12 +77,11 @@ Start daarna:
 python main.py
 ```
 
-### macOS
+#### macOS
 
 ```bash
-brew install ffmpeg
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+./setup_macos.sh            # installeert FFmpeg via Homebrew, maakt .venv aan
+source .venv/bin/activate
 python main.py
 ```
 
@@ -119,13 +136,15 @@ halen. Sterke galm en zwaar vervormd geluid zijn ook niet volledig te herstellen
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest -q          # ~470 tests, zonder scherm
-python -m pyflakes viautu tests tools main.py install.py
+python -m pyflakes viautu tests tools packaging main.py install.py
 python tools/make_demo.py demo.mp4   # synthetische "slechte opname" voor tests en screenshots
+python packaging/build.py            # installatieprogramma's voor dit platform (zie packaging/README.md)
 ```
 
 De demo-generator maakt met FFmpeg's `flite` twee synthetische stemmen (één luid, één veraf). Het geluid wordt
 zacht en dof gemaakt, er komen ruis en een deurklap bij, en het wordt gecodeerd op 8 kHz / 16 kbit/s. De tests
-controleren dat de analyse elk van die problemen terugvindt. CI draait op GitHub Actions.
+controleren dat de analyse elk van die problemen terugvindt. CI draait op GitHub Actions: `ci.yml` (lint en
+tests) en `release.yml` (installatieprogramma's voor alle platforms).
 
 ## Licenties en dank
 

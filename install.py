@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Installatiehulp voor ViAuTu Studio: Python-pakketten en FFmpeg.
+"""Install helper for running ViAuTu Studio from source: Python packages and FFmpeg.
 
-Gebruik: python install.py
+Usage: python install.py
+(Prefer the ready-made installers from the GitHub releases page if you just want to use the app.)
 """
 
 import platform
@@ -20,9 +21,9 @@ def run(command, label):
         subprocess.run(command, check=True)
         return True
     except FileNotFoundError:
-        print(f"Commando niet gevonden: {command[0]}")
+        print(f"Command not found: {command[0]}")
     except subprocess.CalledProcessError as error:
-        print(f"Opdracht mislukt met foutcode {error.returncode}.")
+        print(f"Command failed with exit code {error.returncode}.")
     return False
 
 
@@ -31,9 +32,9 @@ def has_ffmpeg():
 
 
 def install_python_packages():
-    return run([sys.executable, "-m", "pip", "install", "--upgrade", "pip"], "Pip bijwerken") and run(
+    return run([sys.executable, "-m", "pip", "install", "--upgrade", "pip"], "Updating pip") and run(
         [sys.executable, "-m", "pip", "install", "-r", str(REQUIREMENTS)],
-        "Python-pakketten installeren"
+        "Installing Python packages"
     )
 
 
@@ -44,63 +45,66 @@ def install_linux_ffmpeg():
     except OSError:
         pass
 
+    # Kali, Mint, Pop!_OS etc. report ID_LIKE=debian/ubuntu
     if "debian" in os_release or "ubuntu" in os_release:
-        return run(["sudo", "apt", "update"], "APT pakketlijst bijwerken") and run(
-            ["sudo", "apt", "install", "-y", "ffmpeg"], "FFmpeg installeren via APT"
+        return run(["sudo", "apt", "update"], "Updating APT package lists") and run(
+            ["sudo", "apt", "install", "-y", "ffmpeg", "libxcb-cursor0"], "Installing FFmpeg via APT"
         )
     if "fedora" in os_release:
-        return run(["sudo", "dnf", "install", "-y", "ffmpeg"], "FFmpeg installeren via DNF")
+        return run(["sudo", "dnf", "install", "-y", "ffmpeg", "xcb-util-cursor"], "Installing FFmpeg via DNF")
     if "arch" in os_release or Path("/etc/arch-release").exists():
-        return run(["sudo", "pacman", "-Sy", "--noconfirm", "ffmpeg"], "FFmpeg installeren via pacman")
+        return run(["sudo", "pacman", "-Sy", "--noconfirm", "ffmpeg", "xcb-util-cursor"],
+                   "Installing FFmpeg via pacman")
 
-    print("Onbekende Linux-distributie. Installeer FFmpeg handmatig via je pakketbeheerder.")
+    print("Unknown Linux distribution. Install FFmpeg with your package manager.")
     return False
 
 
 def install_windows_ffmpeg():
     if shutil.which("winget"):
         ok = run(
-            ["winget", "install", "--id", "Gyan.FFmpeg", "-e", "--accept-source-agreements", "--accept-package-agreements"],
-            "FFmpeg installeren via winget"
+            ["winget", "install", "--id", "Gyan.FFmpeg", "-e", "--accept-source-agreements",
+             "--accept-package-agreements"],
+            "Installing FFmpeg via winget"
         )
         if ok:
-            print("\nStart een nieuw terminalvenster en voer daarna opnieuw python install.py uit.")
+            print("\nOpen a new terminal window and run python install.py again.")
         return ok
 
-    print("winget is niet gevonden.")
-    print("Installeer FFmpeg handmatig via een van deze opties:")
+    print("winget was not found.")
+    print("Install FFmpeg manually with one of these options:")
     print("  winget install --id Gyan.FFmpeg -e")
     print("  choco install ffmpeg -y")
-    print("  Of download: https://www.gyan.dev/ffmpeg/builds/")
+    print("  Or download: https://www.gyan.dev/ffmpeg/builds/")
     return False
 
 
 def main():
-    print("=== Installatie ViAuTu Studio ===")
+    print("=== Installing ViAuTu Studio ===")
     print(f"Platform: {platform.system()} {platform.release()}")
     print(f"Python: {sys.version.split()[0]}")
 
     if not install_python_packages():
-        print("\nPython-pakketten konden niet worden geïnstalleerd.")
+        print("\nThe Python packages could not be installed.")
         return 1
 
     if has_ffmpeg():
-        print("\nFFmpeg en ffprobe zijn gevonden.")
-        print("Alles is gereed. Start met: python main.py")
+        print("\nFFmpeg and ffprobe were found.")
+        print("All set. Start with: python main.py")
         return 0
 
-    print("\nFFmpeg en/of ffprobe zijn niet gevonden in PATH.")
+    print("\nFFmpeg and/or ffprobe were not found in PATH.")
     if platform.system() == "Windows":
         install_windows_ffmpeg()
     elif platform.system() == "Linux":
         install_linux_ffmpeg()
     elif platform.system() == "Darwin" and shutil.which("brew"):
-        run(["brew", "install", "ffmpeg"], "FFmpeg installeren via Homebrew")
+        run(["brew", "install", "ffmpeg"], "Installing FFmpeg via Homebrew")
     else:
-        print("Automatische FFmpeg-installatie is alleen ingesteld voor Windows, Linux en macOS (Homebrew).")
+        print("Automatic FFmpeg installation is only set up for Windows, Linux and macOS (Homebrew).")
 
-    print("\nControleer daarna met: ffmpeg -version")
-    print("Start na installatie eventueel een nieuw terminalvenster.")
+    print("\nCheck afterwards with: ffmpeg -version")
+    print("You may need to open a new terminal window after installing.")
     return 0
 
 

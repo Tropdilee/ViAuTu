@@ -1,4 +1,4 @@
-"""Automatische analyse van spraakopnames en afleiding van de beste instellingen."""
+"""Automatic analysis of speech recordings and derivation of the best settings."""
 
 import re
 import subprocess
@@ -7,12 +7,12 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .dsp import speech_reference_db
-from .engine import decode_audio, probe
+from .engine import NO_WINDOW, decode_audio, probe
 from .i18n import tr
 from .settings import ChainSettings
 
-MAX_ANALYSIS_SECONDS = 900      # langere bestanden: eerste 15 minuten
-BLOCK = 0.010                   # 10 ms analyseblokken
+MAX_ANALYSIS_SECONDS = 900      # longer files: first 15 minutes
+BLOCK = 0.010                   # 10 ms analysis blocks
 DIGITAL_SILENCE_DB = -100.0
 
 
@@ -56,7 +56,7 @@ class Analysis:
     sibilance_excess_db: float = 0.0
     rumble_db: float = -40.0
     vad_method: str = ""
-    # Voor de grafische weergave
+    # For the graphical display
     env_rms_db: np.ndarray = None
     env_peak: np.ndarray = None
     speech_segments: list = field(default_factory=list)
@@ -80,7 +80,7 @@ def _power_mean_db(db_values):
 def measure_ebur128(path, max_seconds):
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-t", str(max_seconds), "-i", str(path),
            "-map", "0:a:0", "-af", "ebur128=peak=true", "-f", "null", "-"]
-    out = subprocess.run(cmd, capture_output=True, text=True, errors="replace").stderr
+    out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", **NO_WINDOW).stderr
     summary = out[out.rfind("Summary:"):]
 
     def grab(pattern):
@@ -97,7 +97,7 @@ def measure_ebur128(path, max_seconds):
 
 
 def _vad_segments(x16):
-    """Spraaksegmenten in seconden. Silero-VAD (via faster-whisper) met energie-fallback."""
+    """Speech segments in seconds. Silero VAD (via faster-whisper) with an energy-based fallback."""
     if len(x16) < 1600:
         return [], "geen"
     blk = 160
@@ -114,7 +114,7 @@ def _vad_segments(x16):
         return [(t["start"] / 16000.0, t["end"] / 16000.0) for t in ts], "Silero (neuraal)"
     except Exception:
         pass
-    # Fallback: energie boven het ruisniveau
+    # Fallback: energy above the noise level
     db = _db(rms ** 2) + _db(gain ** 2)
     active = db > max(np.percentile(db, 20) + 12, -60)
     segs, start = [], None
@@ -130,9 +130,9 @@ def _vad_segments(x16):
 
 
 def _welch(x, sr, nfft, select, batch=256, median=False):
-    """Vermogensdichtheidsspectrum over segmenten waarvoor select(start, end) waar is.
+    """Power spectral density over the segments for which select(start, end) is true.
 
-    median=True middelt robuust: korte tikken en knallen domineren dan niet (ruisvloer).
+    median=True averages robustly, so short clicks and bangs do not dominate (noise floor).
     """
     hop = nfft // 2
     win = np.hanning(nfft).astype(np.float32)
@@ -144,7 +144,7 @@ def _welch(x, sr, nfft, select, batch=256, median=False):
         starts = starts[:: max(1, len(starts) // 400)]
         idx = np.asarray(starts)[:, None] + np.arange(nfft)[None, :]
         power = np.abs(np.fft.rfft(x[idx] * win, axis=1)) ** 2
-        psd = np.median(power, axis=0) / np.log(2) * scale   # mediaan → gemiddelde (chi²-correctie)
+        psd = np.median(power, axis=0) / np.log(2) * scale   # median → mean (chi-squared correction)
     else:
         acc = np.zeros(nfft // 2 + 1)
         for i in range(0, len(starts), batch):
@@ -193,7 +193,7 @@ def _estimate_f0(x16, speech_mask_10ms, level_db, min_level):
             f0s.append(16000.0 / lag)
     if len(f0s) < 10:
         return None, None
-    # Mediaan voor de weergave, 15e percentiel = laagste stem (voor de laagafsnijding)
+    # Median for display, 15th percentile = lowest voice (for the low cut)
     return float(np.median(f0s)), float(np.percentile(f0s, 15))
 
 
@@ -245,7 +245,7 @@ def analyze(path, progress=None):
         raise RuntimeError(tr("Audiospoor is te kort om te analyseren."))
     step(0.35)
 
-    # Niveaus per 10 ms
+    # Levels per 10 ms
     blk = int(sr * BLOCK)
     nb = len(x) // blk
     blocks = x[: nb * blk].reshape(nb, blk)
@@ -254,7 +254,7 @@ def analyze(path, progress=None):
     a.env_rms_db = level.astype(np.float32)
     a.env_peak = peak.astype(np.float32)
 
-    # Spraakdetectie
+    # Speech detection
     segs, a.vad_method = _vad_segments(x16)
     a.speech_segments = segs
     mask = np.zeros(nb, dtype=bool)
@@ -266,13 +266,13 @@ def analyze(path, progress=None):
     a.digital_silence_ratio = float(np.mean(silent))
     a.speech_ratio = float(np.mean(mask))
 
-    # Spraakniveau (actief spraakniveau, vereenvoudigde ITU P.56)
+    # Speech level (active speech level, simplified ITU P.56)
     sp = level[mask & ~silent]
     if len(sp) > 20:
         top = np.percentile(sp, 90)
         a.speech_level_db = _power_mean_db(sp[sp > top - 30])
         speech_peak_db = 20 * np.log10(np.maximum(np.percentile(peak[mask & ~silent], 97), 1e-9))
-        # Spreiding tussen zinnen/sprekers: niveaus per 0.5 s met overwegend spraak
+        # Spread between sentences/speakers: levels per 0.5 s with mostly speech
         w = 50
         levels = []
         for i in range(0, nb - w, w // 2):
@@ -284,7 +284,7 @@ def analyze(path, progress=None):
         speech_peak_db = 20 * np.log10(max(float(np.max(peak)), 1e-9))
     a.speech_peak_db = float(speech_peak_db)
 
-    # Ruisniveau: niet-spraak, geen digitale stilte, niet direct naast spraak
+    # Noise level: non-speech, not digitally silent, not directly next to speech
     near = np.convolve(mask.astype(float), np.ones(21), "same") > 0
     noise_blocks = level[~near & ~silent]
     if len(noise_blocks) >= 30:
@@ -294,7 +294,7 @@ def analyze(path, progress=None):
     if a.speech_level_db is not None and a.noise_level_db is not None:
         a.snr_db = a.speech_level_db - a.noise_level_db
 
-    # Knallen/tikken boven het spraakniveau
+    # Bangs/clicks above the speech level
     peak_db = 20 * np.log10(np.maximum(peak, 1e-9))
     hot = np.where(peak_db > speech_peak_db + 6)[0]
     if len(hot):
@@ -302,7 +302,7 @@ def analyze(path, progress=None):
         a.transient_count = len(groups)
         a.transient_over_db = float(np.max(peak_db[hot]) - speech_peak_db)
 
-    # Clipping: reeksen van ≥3 samples op de maximale amplitude
+    # Clipping: runs of ≥3 samples at the maximum amplitude
     xmax = float(np.max(np.abs(x)))
     if xmax > 0.89:
         hits = np.abs(x) >= xmax * 0.985
@@ -310,7 +310,7 @@ def analyze(path, progress=None):
         a.clipping_ratio = float(np.sum(runs)) / len(x)
     step(0.65)
 
-    # Spectra van spraak en ruis
+    # Spectra of speech and noise
     nfft = int(2 ** np.ceil(np.log2(sr / 4)))
     blk_of = lambda smp: smp // blk   # noqa: E731
     speech_psd, n_sp = _welch(x, sr, nfft, lambda s, e: np.mean(mask[blk_of(s):blk_of(e)]) > 0.6)
@@ -327,7 +327,7 @@ def analyze(path, progress=None):
     a.noise_psd_db = _smooth_octave(freqs, _db(noise_psd), grid) if noise_psd is not None and n_no >= 4 else None
     step(0.8)
 
-    # Bandbreedte: hoogste frequentie met nog spraakinhoud
+    # Bandwidth: highest frequency that still has speech content
     core = (grid > 200) & (grid < 1000)
     ref_level = np.nanmax(a.speech_psd_db[core]) if np.any(core) else np.nanmax(a.speech_psd_db)
     has_content = a.speech_psd_db > ref_level - 55
@@ -337,7 +337,7 @@ def analyze(path, progress=None):
     a.bandwidth_hz = float(grid[above[-1]]) if len(above) else float(sr / 2)
     a.bandwidth_hz = min(a.bandwidth_hz, sr / 2)
 
-    # Klankbalans t.o.v. het standaard spraakspectrum
+    # Tonal balance relative to the standard speech spectrum
     centers = np.array([100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250,
                         1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000], dtype=float)
     usable = centers < min(a.bandwidth_hz * 0.92, sr / 2 * 0.9)
@@ -376,7 +376,7 @@ def analyze(path, progress=None):
     a.f0_hz, a.f0_low_hz = _estimate_f0(x16, mask, level, (a.speech_level_db or -60) - 15)
     a.hum_freq, a.hum_harmonics, a.hum_prominence_db = _hum(x16)
 
-    # Beste previewfragment: 15 s met de meeste spraak
+    # Best preview excerpt: the 15 s with the most speech
     win = int(15 / BLOCK)
     if nb > win:
         density = np.convolve(mask.astype(float), np.ones(win), "valid")
@@ -394,12 +394,12 @@ def _t(template, **kw):
 
 
 def recommend(a: Analysis):
-    """Leidt instellingen af uit de analyse. Geeft (ChainSettings, findings) in de huidige taal."""
+    """Derives settings from the analysis. Returns (ChainSettings, findings) in the current language."""
     s = ChainSettings()
     F = []
     info = a.info
 
-    # --- Bron
+    # --- Source
     sr, br = info.get("sample_rate", 0), info.get("audio_bitrate", 0)
     if sr and sr <= 16000:
         F.append(Finding("warn", _t("Telefoonkwaliteit ({k} kHz)", k=f"{sr / 1000:g}"),
@@ -413,7 +413,7 @@ def recommend(a: Analysis):
         F.append(Finding("info", tr("Gedeeltelijke analyse"),
                          _t("Analyse gebaseerd op de eerste {m} minuten.", m=f"{a.analysed_seconds / 60:.0f}")))
 
-    # --- Niveau en versterking
+    # --- Level and gain
     speech = a.speech_level_db if a.speech_level_db is not None else (a.integrated_lufs or -30) - 3
     s.pre_gain_db = round(_clamp(-24.0 - speech, -12.0, 48.0), 1)
     if a.integrated_lufs is not None:
@@ -422,7 +422,7 @@ def recommend(a: Analysis):
                          _t("Normaal voor spraak is −16 LUFS. Ingangsversterking {g} dB, daarna eindnormalisatie "
                             "naar {t} LUFS.", g=f"{s.pre_gain_db:+.1f}", t=f"{s.target_lufs:.0f}")))
 
-    # --- Spraak
+    # --- Speech
     if not a.speech_segments:
         F.append(Finding("bad", tr("Geen spraak gevonden"),
                          tr("De analyse vond geen duidelijke spraak; instellingen zijn generiek.")))
@@ -433,8 +433,8 @@ def recommend(a: Analysis):
 
     noise_after = a.noise_level_db + s.pre_gain_db if a.noise_level_db is not None else None
 
-    # --- Ruis
-    snr = round(a.snr_db) if a.snr_db is not None else None   # indeling gelijk aan de getoonde waarde
+    # --- Noise
+    snr = round(a.snr_db) if a.snr_db is not None else None   # classify on the value that is displayed
     snr_txt = f"{snr:.0f}" if snr is not None else ""
     if a.digital_silence_ratio > 0.15:
         F.append(Finding("info", tr("Pauzes zijn digitaal stil"),
@@ -461,8 +461,8 @@ def recommend(a: Analysis):
         F.append(Finding("bad", _t("Zeer veel ruis (SNR {v} dB)", v=snr_txt),
                          tr("Neurale + spectrale ruisonderdrukking. Volledig herstel is niet altijd mogelijk.")))
     if br and br < 48000 and s.denoise_mode == "fft" and (snr is None or snr >= 18):
-        # Sterk gecomprimeerde audio: de 'ruis' is grotendeels codec-artefact. Filteren levert
-        # dan weinig op en kan de stem aantasten; de AI-afstemming kan dit alsnog aanzetten.
+        # Heavily compressed audio: the 'noise' is mostly codec artefacts. Filtering gains little
+        # and can damage the voice; AI tuning can still switch it on.
         s.denoise_mode = "off"
         F[-1] = Finding(F[-1].level, F[-1].title,
                         tr("Ruisonderdrukking uit: de 'ruis' is hier vooral codec-artefact. Filteren levert weinig "
@@ -476,7 +476,7 @@ def recommend(a: Analysis):
             s.gate_threshold_db = round(noise_after + min(snr * 0.35, 8), 1)
             s.gate_range_db = round(_clamp(6 + (25 - snr) * 0.4, 6, 12), 1)
 
-    # --- Laag
+    # --- Low end
     if a.f0_hz:
         s.highpass_hz = round(_clamp(a.f0_low_hz * 0.8, 70, 130))
         F.append(Finding("info", _t("Grondtoon stemmen ≈ {lo}–{hi} Hz", lo=f"{a.f0_low_hz:.0f}", hi=f"{a.f0_hz:.0f}"),
@@ -494,7 +494,7 @@ def recommend(a: Analysis):
         F.append(Finding("warn", _t("Netbrom op {f} Hz (+{p} dB)", f=a.hum_freq, p=f"{a.hum_prominence_db:.0f}"),
                          _t("Notch-filters op {f} Hz en {n} harmonischen.", f=a.hum_freq, n=s.hum_harmonics - 1)))
 
-    # --- Klank
+    # --- Tone
     bands = s.eq_bands
     bw = a.bandwidth_hz
     bands[0].gain = -round(_clamp(a.boom_excess_db * 0.4, 0, 4), 1) if a.boom_excess_db > 4 else 0.0
@@ -530,7 +530,7 @@ def recommend(a: Analysis):
         s.deesser_intensity = round(_clamp(0.25 + a.sibilance_excess_db * 0.04, 0.25, 0.7), 2)
         F.append(Finding("info", tr("Scherpe s-klanken"), _t("De-esser {p}.", p=f"{s.deesser_intensity:.0%}")))
 
-    # --- Dynamiek
+    # --- Dynamics
     speech_peak_after = (a.speech_peak_db or -20) + s.pre_gain_db
     s.limiter_ceiling_db = round(_clamp(speech_peak_after + 3, -14, -1), 1)
     if a.transient_count:
@@ -568,7 +568,7 @@ LEVEL_FIELDS = ("pre_gain_db", "limiter_ceiling_db", "leveler_threshold_db", "no
 
 
 def adapt_levels(base: ChainSettings, rec: ChainSettings):
-    """Klankkeuzes uit `base`, maar alle niveau-afhankelijke waarden uit de aanbeveling voor dit bestand."""
+    """Tonal choices from `base`, but every level-dependent value from this file's recommendation."""
     s = base.copy()
     for name in LEVEL_FIELDS:
         setattr(s, name, getattr(rec, name))

@@ -28,7 +28,7 @@ jobs:
         run: pip install -r requirements-dev.txt
 
       - name: Lint
-        run: python -m pyflakes viautu tests tools main.py install.py
+        run: python -m pyflakes viautu tests tools packaging main.py install.py
 
       - name: Tests
         env:

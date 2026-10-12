@@ -14,6 +14,10 @@
 - Transcription now also writes SRT subtitles, with a language choice that includes automatic detection.
 - Menu bar with the most-used settings, user presets, recent files.
 - Dutch and English interface, switchable live.
+- Installers: Windows Setup.exe (Inno Setup), macOS .dmg, Linux .deb and AppImage, with FFmpeg bundled
+  (except in the .deb). Built on GitHub Actions; every build passes the built-in `--selftest` first.
+- No console windows on Windows; error output goes to a log file in installed builds; macOS "Open With".
+- `setup_macos.sh`; all code comments, docstrings and install scripts in English.
 - Tests, CI, demo generator; `setup.py` renamed to `install.py`.
 
 ## 2.x: Video Audio Cleaner & Transcriber

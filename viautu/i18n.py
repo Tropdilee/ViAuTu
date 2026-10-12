@@ -1,7 +1,8 @@
-"""Tweetalige interface. Brontaal is Nederlands; translations_en.EN bevat de Engelse vertalingen.
+"""Bilingual interface. The source language of the UI texts is Dutch; translations_en.EN holds the
+English translations.
 
-Gebruik: tr("Tekst") of tr("Luidheid {v} LUFS").format(v=...). Ontbrekende vertalingen vallen terug
-op het Nederlands; tests/test_i18n.py controleert dat elke tr()-tekst een vertaling heeft.
+Usage: tr("Tekst") or tr("Luidheid {v} LUFS").format(v=...). Missing translations fall back to the
+Dutch text; tests/test_i18n.py checks that every tr() text has a translation.
 """
 
 from .translations_en import EN

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ViAuTu Studio starten: python main.py [video]"""
+"""Start ViAuTu Studio: python main.py [video]"""
 
 from viautu.app import main
 

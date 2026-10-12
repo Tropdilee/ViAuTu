@@ -1,4 +1,4 @@
-"""ViAuTu Studio - hoofdvenster."""
+"""ViAuTu Studio - main window."""
 
 import json
 import os
@@ -59,10 +59,10 @@ def fmt_time(t):
     return f"{int(t // 60)}:{int(t % 60):02d}"
 
 
-# ------------------------------------------------------------------ A/B-speler
+# ------------------------------------------------------------------ A/B player
 
 class ABPlayer(QObject):
-    """Twee gesynchroniseerde spelers; wisselen tussen origineel en bewerkt zonder hapering."""
+    """Two synchronised players, so switching between original and processed is gapless."""
 
     position = pyqtSignal(float)
     playing = pyqtSignal(bool)
@@ -148,7 +148,7 @@ class ABPlayer(QObject):
             self.position.emit(0.0)
 
 
-# ------------------------------------------------------------------ hoofdvenster
+# ------------------------------------------------------------------ main window
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -199,7 +199,7 @@ class MainWindow(QMainWindow):
                 tr("FFmpeg en ffprobe zijn niet gevonden in PATH.\nInstalleer FFmpeg (zie README) en start "
                    "ViAuTu opnieuw.")))
 
-    # ---------------------------------------------------------- opslag
+    # ---------------------------------------------------------- persistence
 
     def _load_json(self, key, factory, default):
         try:
@@ -233,7 +233,7 @@ class MainWindow(QMainWindow):
         self.qs.setValue("preview_len", self.cmb_len.currentData())
         self.qs.sync()
 
-    # ---------------------------------------------------------- opbouw
+    # ---------------------------------------------------------- layout
 
     def _build_all(self):
         self.bindings = []
@@ -437,7 +437,7 @@ class MainWindow(QMainWindow):
         sa.setWidget(inner)
         return sa
 
-    # --- Diagnose
+    # --- Diagnosis
     def _tab_diagnose(self):
         inner = QWidget()
         v = QVBoxLayout(inner)
@@ -482,7 +482,7 @@ class MainWindow(QMainWindow):
         v.addStretch()
         return self._scroll(inner)
 
-    # --- Keten
+    # --- Chain
     def _bind(self, widget, path, kind):
         self.bindings.append((widget, path, kind))
         if kind in ("slider", "check"):
@@ -875,7 +875,7 @@ class MainWindow(QMainWindow):
         h.addWidget(label(f"v{__version__}", "Faint"))
         return bar
 
-    # ---------------------------------------------------------- menubalk
+    # ---------------------------------------------------------- menu bar
 
     def _act(self, menu, text, slot, shortcut=None, tip=None):
         a = menu.addAction(text)
@@ -888,7 +888,7 @@ class MainWindow(QMainWindow):
         return a
 
     def _check_act(self, menu, text, kind, target, shortcut=None):
-        """Aanvinkbare menuoptie, gekoppeld aan een instelling ('path') of een widget ('widget')."""
+        """Checkable menu item, bound to a setting ('path') or a widget ('widget')."""
         a = menu.addAction(text)
         a.setCheckable(True)
         if shortcut:
@@ -901,7 +901,7 @@ class MainWindow(QMainWindow):
         return a
 
     def _radio_menu(self, parent, title, kind, target, items):
-        """Submenu met keuzerondjes, gekoppeld aan een instelling of een keuzelijst."""
+        """Submenu with radio items, bound to a setting, a combo box or a function."""
         m = parent.addMenu(title)
         grp = QActionGroup(m)
         grp.setExclusive(True)
@@ -1047,7 +1047,7 @@ class MainWindow(QMainWindow):
                 self._act(self.preset_menu, f"★  {name}".replace("&", "&&"),
                           lambda n=name: self.apply_preset(f"user:{n}"))
 
-    # ---------------------------------------------------------- taal
+    # ---------------------------------------------------------- language
 
     def change_language(self, code):
         if code == i18n.language():
@@ -1061,7 +1061,7 @@ class MainWindow(QMainWindow):
         self._rebuild_ui()
 
     def _rebuild_ui(self):
-        """Bouwt de hele interface opnieuw op in de nieuwe taal en zet alle toestand terug."""
+        """Rebuilds the whole interface in the new language and restores all state."""
         self._save_state()
         keep = {
             "log": self.log_box.toPlainText(),
@@ -1095,7 +1095,7 @@ class MainWindow(QMainWindow):
             self._on_preview_metrics(*self.last_metrics)
         self.lbl_stage.setText(tr("Taal gewijzigd"))
 
-    # ---------------------------------------------------------- instellingen <-> bediening
+    # ---------------------------------------------------------- settings <-> controls
 
     def _ui_set(self, path, value):
         if self.applying:
@@ -1229,7 +1229,7 @@ class MainWindow(QMainWindow):
         self._fill_preset_menu()
         self._save_state()
 
-    # ---------------------------------------------------------- bestanden
+    # ---------------------------------------------------------- files
 
     def choose_file(self):
         f, _ = QFileDialog.getOpenFileName(self, tr("Video openen"), self.qs.value("last_dir", ""), file_filter())
@@ -1306,7 +1306,7 @@ class MainWindow(QMainWindow):
         while layout.count():
             item = layout.takeAt(0)
             if item.widget():
-                item.widget().hide()          # direct weg; deleteLater volgt pas in de event loop
+                item.widget().hide()          # hide now; deleteLater only runs in the event loop
                 item.widget().deleteLater()
             elif item.layout():
                 MainWindow._clear_layout(item.layout())
@@ -1320,7 +1320,7 @@ class MainWindow(QMainWindow):
                 f += ".mp4"
             self.out_edit.setText(f)
 
-    # ---------------------------------------------------------- slepen en neerzetten
+    # ---------------------------------------------------------- drag and drop
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls() and any(u.isLocalFile() for u in e.mimeData().urls()):
@@ -1336,7 +1336,7 @@ class MainWindow(QMainWindow):
             self.batch_add(files)
             self.tabs.setCurrentIndex(TAB_BATCH)
 
-    # ---------------------------------------------------------- taken
+    # ---------------------------------------------------------- tasks
 
     def _busy(self):
         return any(w is not None and w.isRunning() for w in (self.export_worker, self.tune_worker, self.batch_worker)) \
@@ -1768,7 +1768,7 @@ class MainWindow(QMainWindow):
             "DNSMOS P.835 © Microsoft, CC BY 4.0</p>"
             "<p>Licentie: GPL-3.0</p>").format(v=__version__))
 
-    # ---------------------------------------------------------- overig
+    # ---------------------------------------------------------- misc
 
     def log(self, text):
         self.log_box.appendPlainText(text)
@@ -1801,18 +1801,60 @@ def initial_language(qs):
     return "nl" if QLocale.system().language() == QLocale.Language.Dutch else "en"
 
 
+def redirect_output_if_windowless():
+    """Installed (windowed) builds have no console: sys.stderr is None and every traceback would crash.
+    Send output to a log file instead, which is also handy for bug reports."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return None
+    from PyQt6.QtCore import QStandardPaths
+    folder = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+                  or tempfile.gettempdir())
+    folder.mkdir(parents=True, exist_ok=True)
+    log = open(folder / "viautu.log", "a", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stdout or log
+    sys.stderr = sys.stderr or log
+    return str(folder / "viautu.log")
+
+
+class StudioApp(QApplication):
+    """Receives files opened via Finder / 'Open With' on macOS (they arrive as an event, not in argv)."""
+
+    def __init__(self, argv):
+        super().__init__(argv)
+        self.window = None
+        self.pending = []
+
+    def event(self, e):
+        if e.type() == e.Type.FileOpen and e.file():
+            if self.window is not None:
+                self.window.open_file(e.file())
+            else:
+                self.pending.append(e.file())
+            return True
+        return super().event(e)
+
+
 def main():
-    app = QApplication(sys.argv)
+    if "--selftest" in sys.argv:
+        for name in ("stdout", "stderr"):           # windowed builds have no console
+            if getattr(sys, name) is None:
+                setattr(sys, name, open(os.devnull, "w"))
+        from . import selftest
+        i = sys.argv.index("--selftest")
+        report = sys.argv[i + 1] if len(sys.argv) > i + 1 else None
+        sys.exit(selftest.run(report))
+    app = StudioApp(sys.argv)
     app.setApplicationName("ViAuTu Studio")
     app.setOrganizationName("ViAuTu")
     app.setStyle("Fusion")
     app.setFont(T.app_font(9.5))
     app.setStyleSheet(T.STYLESHEET + T.checkmark_css())
+    redirect_output_if_windowless()
     i18n.set_language(initial_language(QSettings("ViAuTu", "Studio")))
     w = MainWindow()
     w.show()
-    for arg in sys.argv[1:]:
-        if os.path.isfile(arg):
-            QTimer.singleShot(200, lambda a=arg: w.open_file(a))
-            break
+    app.window = w
+    files = [a for a in sys.argv[1:] if os.path.isfile(a)] + app.pending
+    if files:
+        QTimer.singleShot(200, lambda f=files[0]: w.open_file(f))
     sys.exit(app.exec())

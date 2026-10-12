@@ -1,4 +1,4 @@
-"""Elke tekst in de interface moet een Engelse vertaling hebben met dezelfde {placeholders}."""
+"""Every interface text must have an English translation with the same {placeholders}."""
 
 import ast
 import re
@@ -45,13 +45,13 @@ def placeholders(text):
 
 @pytest.mark.parametrize("key", ALL_KEYS)
 def test_has_english_translation(key):
-    assert key in EN, f"Ontbrekende vertaling: {key!r}"
+    assert key in EN, f"Missing translation: {key!r}"
     assert placeholders(key) == placeholders(EN[key])
 
 
 def test_no_stale_translations():
     stale = set(EN) - set(ALL_KEYS)
-    assert not stale, f"Vertalingen zonder gebruik: {sorted(stale)}"
+    assert not stale, f"Unused translations: {sorted(stale)}"
 
 
 def test_switching():
