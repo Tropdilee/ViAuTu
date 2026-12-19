@@ -47,6 +47,9 @@ verbeterd/
 /video-audio-cleaner.zip
 /python.txt
 
+# Extra files
+crypto-scanner-for-friend/
+
 # Editors and operating systems
 .idea/
 .vscode/
