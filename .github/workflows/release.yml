@@ -16,11 +16,11 @@ jobs:
       matrix:
         include:
           - name: Linux (.deb + AppImage)
-            os: ubuntu-22.04          # older glibc: the AppImage then also runs on older distributions
+            os: ubuntu-24.04          # the app needs FFmpeg 6.1+; 22.04 ships 4.4
           - name: Windows (setup.exe)
             os: windows-latest
           - name: macOS Apple Silicon (.dmg)
-            os: macos-14
+            os: macos-15
           - name: macOS Intel (.dmg)
             os: macos-15-intel
     steps:
@@ -49,6 +49,30 @@ jobs:
       - name: Build installers (includes the self-test of the packaged app)
         run: python packaging/build.py
 
+      - name: Open the .dmg like a user would (signature, icon, start the app)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach dist/*.dmg -nobrowse -mountpoint /tmp/viautu
+          cp -R "/tmp/viautu/ViAuTu Studio.app" /Applications/
+          hdiutil detach /tmp/viautu
+          APP="/Applications/ViAuTu Studio.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          lipo -archs "$APP/Contents/MacOS/ViAuTu Studio"
+          plutil -p "$APP/Contents/Info.plist"
+          test -s "$APP/Contents/Resources/viautu-studio.icns"
+          open "$APP"
+          sleep 25
+          pgrep -fl "ViAuTu Studio" || { echo "The app did not stay open"; ls ~/Library/Logs/DiagnosticReports; exit 1; }
+          screencapture -x "dist/app-${{ matrix.os }}.png" || true
+          pkill -f "ViAuTu Studio" || true
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: screenshot-${{ matrix.os }}
+          path: dist/*.png
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.os }}
@@ -69,6 +93,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: installers-*
           merge-multiple: true
 
       - uses: softprops/action-gh-release@v2

@@ -129,7 +129,7 @@ Version: {VERSION}
 Section: video
 Priority: optional
 Architecture: amd64
-Depends: ffmpeg, libegl1, libxkbcommon-x11-0, libxcb-cursor0, libfontconfig1, libdbus-1-3
+Depends: ffmpeg (>= 7:6.1), libegl1, libxkbcommon-x11-0, libxcb-cursor0, libfontconfig1, libdbus-1-3
 Installed-Size: {size_kb}
 Maintainer: Tropdilee <131278135+Tropdilee@users.noreply.github.com>
 Homepage: https://github.com/Tropdilee

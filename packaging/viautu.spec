@@ -3,6 +3,7 @@
 # -*- mode: python -*-
 
 import os
+import platform
 import sys
 from pathlib import Path
 
@@ -73,7 +74,7 @@ if IS_MAC:
             "CFBundleShortVersionString": __version__,
             "CFBundleVersion": __version__,
             "NSHighResolutionCapable": True,
-            "LSMinimumSystemVersion": "11.0",
+            "LSMinimumSystemVersion": "14.4" if platform.machine() == "arm64" else "13.4",
             "NSHumanReadableCopyright": "GPL-3.0-or-later",
             "CFBundleDocumentTypes": [{
                 "CFBundleTypeName": "Video",
