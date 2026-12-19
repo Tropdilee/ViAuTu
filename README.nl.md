@@ -65,7 +65,7 @@ Nodig: **Python 3.10+** en **FFmpeg** (inclusief `ffprobe`).
 #### Linux (Ubuntu, Debian, Kali, Mint, Fedora, Arch)
 
 ```bash
-git clone <deze repository> ViAuTu && cd ViAuTu
+git clone https://github.com/Tropdilee/ViAuTu.git && cd ViAuTu
 ./setup_linux.sh
 source .venv/bin/activate
 python main.py
