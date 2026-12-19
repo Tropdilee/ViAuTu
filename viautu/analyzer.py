@@ -64,6 +64,7 @@ class Analysis:
     speech_psd_db: np.ndarray = None
     noise_psd_db: np.ndarray = None
     preview_start: float = 0.0
+    noise_sample: tuple = None        # (start, length) of the best pause for the noise print
     findings: list = field(default_factory=list)
 
 
@@ -223,6 +224,25 @@ def _hum(x16, sr=16000):
     return best
 
 
+def _best_pause(segments, duration, level, silent, margin=0.15, min_len=0.4, max_len=2.0):
+    """Longest gap between speech fragments with real background noise, as (start, length)."""
+    edges = [0.0] + [t for seg in segments for t in seg] + [duration]
+    best = None
+    for i in range(0, len(edges) - 1, 2):
+        start, end = edges[i] + margin, edges[i + 1] - margin
+        if end - start < min_len:
+            continue
+        b0, b1 = int(start / BLOCK), int(end / BLOCK)
+        if b1 <= b0 or np.mean(silent[b0:b1]) > 0.1:
+            continue
+        if best is None or end - start > best[1]:
+            best = (start, end - start)
+    if best is None:
+        return None
+    start, length = best
+    return (round(start, 3), round(min(length, max_len), 3))
+
+
 def analyze(path, progress=None):
     def step(frac):
         if progress:
@@ -376,6 +396,9 @@ def analyze(path, progress=None):
     a.f0_hz, a.f0_low_hz = _estimate_f0(x16, mask, level, (a.speech_level_db or -60) - 15)
     a.hum_freq, a.hum_harmonics, a.hum_prominence_db = _hum(x16)
 
+    # Noise print: the longest pause that holds real (not digitally silent) background noise
+    a.noise_sample = _best_pause(segs, a.analysed_seconds, level, silent)
+
     # Best preview excerpt: the 15 s with the most speech
     win = int(15 / BLOCK)
     if nb > win:
@@ -387,6 +410,10 @@ def analyze(path, progress=None):
 
 def _clamp(v, lo, hi):
     return float(min(max(v, lo), hi))
+
+
+def _mmss(t):
+    return f"{int(t // 60)}:{int(t % 60):02d}"
 
 
 def _t(template, **kw):
@@ -447,17 +474,19 @@ def recommend(a: Analysis):
         F.append(Finding("ok", title, tr("Ruisonderdrukking uit, om stemmen niet aan te tasten.")
                          if s.denoise_mode == "off" else tr("Ruisonderdrukking licht (6 dB).")))
     elif snr >= 25:
-        s.denoise_mode, s.fft_reduction_db = "fft", 7.0
-        F.append(Finding("ok", _t("Lichte ruis (SNR {v} dB)", v=snr_txt), tr("Spectrale ruisonderdrukking 7 dB.")))
+        s.denoise_mode, s.fft_reduction_db = "fft", 10.0
+        F.append(Finding("ok", _t("Lichte ruis (SNR {v} dB)", v=snr_txt), tr("Spectrale ruisonderdrukking 10 dB.")))
     elif snr >= 18:
-        s.denoise_mode, s.fft_reduction_db = "fft", 11.0
-        F.append(Finding("warn", _t("Merkbare ruis (SNR {v} dB)", v=snr_txt), tr("Spectrale ruisonderdrukking 11 dB.")))
+        s.denoise_mode, s.fft_reduction_db = "fft", 14.0
+        F.append(Finding("warn", _t("Merkbare ruis (SNR {v} dB)", v=snr_txt), tr("Spectrale ruisonderdrukking 14 dB.")))
     elif snr >= 12:
-        s.denoise_mode, s.rnn_mix = "rnn", 0.85
+        # Measured on a phone recording (SNR 16): neural + spectral with a noise print removed 23 dB
+        # more noise than spectral alone and scored best on DNSMOS.
+        s.denoise_mode, s.rnn_mix, s.fft_reduction_db = "rnn+fft", 0.85, 10.0
         F.append(Finding("warn", _t("Veel ruis (SNR {v} dB)", v=snr_txt),
-                         tr("Neurale ruisonderdrukking (RNNoise) 85%.")))
+                         tr("Neurale (RNNoise 85%) + spectrale ruisonderdrukking (10 dB).")))
     else:
-        s.denoise_mode, s.rnn_mix, s.fft_reduction_db = "rnn+fft", 1.0, 8.0
+        s.denoise_mode, s.rnn_mix, s.fft_reduction_db = "rnn+fft", 1.0, 12.0
         F.append(Finding("bad", _t("Zeer veel ruis (SNR {v} dB)", v=snr_txt),
                          tr("Neurale + spectrale ruisonderdrukking. Volledig herstel is niet altijd mogelijk.")))
     if br and br < 48000 and s.denoise_mode == "fft" and (snr is None or snr >= 18):
@@ -469,6 +498,16 @@ def recommend(a: Analysis):
                            "op en kan de stem aantasten."))
     elif br and br < 48000:
         s.fft_reduction_db = min(s.fft_reduction_db, 9.0)
+    s.fft_smoothing = 8
+    if a.noise_sample:
+        s.noise_sample_start, s.noise_sample_len = a.noise_sample
+        s.noise_print = True
+        if s.denoise_mode in ("fft", "rnn+fft"):
+            F.append(Finding("info", _t("Ruisprofiel geleerd uit een pauze op {t}", t=_mmss(a.noise_sample[0])),
+                             _t("{d} s achtergrond zonder spraak: de spectrale ruisonderdrukking weet daardoor precies "
+                                "welke ruis weg moet.", d=f"{a.noise_sample[1]:.1f}")))
+    else:
+        s.noise_print = False
     if noise_after is not None:
         s.noise_floor_db = round(_clamp(noise_after, -80, -20), 1)
         if snr is not None and snr < 25 and s.denoise_mode != "off":
@@ -564,7 +603,8 @@ def recommend(a: Analysis):
     return s, F
 
 
-LEVEL_FIELDS = ("pre_gain_db", "limiter_ceiling_db", "leveler_threshold_db", "noise_floor_db", "gate_threshold_db")
+LEVEL_FIELDS = ("pre_gain_db", "limiter_ceiling_db", "leveler_threshold_db", "noise_floor_db", "gate_threshold_db",
+                "noise_sample_start", "noise_sample_len")
 
 
 def adapt_levels(base: ChainSettings, rec: ChainSettings):

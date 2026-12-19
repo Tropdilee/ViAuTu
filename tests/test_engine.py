@@ -26,7 +26,8 @@ def everything_on():
 
 
 @needs_ffmpeg
-@pytest.mark.parametrize("variant", ["default", "everything", "rnn", "rnn+fft", "off", "speechnorm", "no_leveler"]
+@pytest.mark.parametrize("variant", ["default", "everything", "rnn", "rnn+fft", "off", "speechnorm", "no_leveler",
+                                     "mastering"]
                          + [f"preset:{n}" for n in PRESETS])
 def test_chain_is_valid_ffmpeg(variant):
     s = ChainSettings()
@@ -39,6 +40,9 @@ def test_chain_is_valid_ffmpeg(variant):
     elif variant == "no_leveler":
         s.leveler_mode = "off"
         s.comp_enabled = s.limiter_enabled = False
+    elif variant == "mastering":
+        s.master_enabled = True
+        s.master_tilt_db, s.master_multiband, s.master_warmth = -2.0, 60.0, 40.0
     elif variant.startswith("preset:"):
         s = PRESETS[variant.split(":", 1)[1]]()
     res = run_chain(engine.chain_string(s))
@@ -80,3 +84,45 @@ def test_refuses_to_overwrite_input(demo_file):
 def test_preview_renders_two_files(demo_file, tmp_path):
     a, b = engine.render_preview(engine.FFmpegRunner(), demo_file, 2.0, 6.0, ChainSettings(), str(tmp_path))
     assert Path(a).exists() and Path(b).exists()
+
+
+@needs_ffmpeg
+def test_chain_latency_is_compensated(demo_file, tmp_path):
+    """The noise filters delay the sound by up to ~36 ms; the graph must shift it back."""
+    s = ChainSettings()
+    s.denoise_mode = "rnn+fft"
+    s.leveler_mode, s.comp_enabled, s.limiter_enabled = "off", False, False
+    a, b = engine.render_preview(engine.FFmpegRunner(), demo_file, 2.0, 8.0, s, str(tmp_path))
+    xa, xb = engine.decode_audio(a, 16000), engine.decode_audio(b, 16000)
+    n = min(len(xa), len(xb))
+    import numpy as np
+    c = np.correlate(xb[:n], xa[400:n - 400], "valid")
+    assert abs(int(np.argmax(c)) - 400) <= 8          # within 0.5 ms
+
+
+@needs_ffmpeg
+def test_noise_print_and_monitor(demo_file, tmp_path):
+    from viautu import analyzer
+    a = analyzer.analyze(demo_file)
+    s, _ = analyzer.recommend(a)
+    s.denoise_mode = "fft"
+    assert a.noise_sample and engine.noise_print_active(s)
+    for monitor in (False, True):
+        _, proc = engine.render_preview(engine.FFmpegRunner(), demo_file, 1.0, 6.0, s, str(tmp_path), monitor=monitor)
+        assert engine.probe(proc)["duration"] == pytest.approx(6.0, abs=0.05)
+
+
+def test_cut_ranges():
+    assert engine.normalize_cuts([(5, 3), (2, 4), (10, 12)], 11) == [(2, 5), (10, 11)]
+    assert engine.keep_segments([(2, 5)], 10) == [(0.0, 2), (5, 10)]
+    assert engine.keep_segments([], 10) == [(0.0, 10)]
+
+
+@needs_ffmpeg
+def test_export_with_cuts(demo_file, tmp_path):
+    out = tmp_path / "cut.mp4"
+    engine.process_video(engine.FFmpegRunner(), demo_file, out, ChainSettings(), TranscribeSettings(),
+                         cuts=[(2.0, 5.0), (10.0, 11.5)])
+    info = engine.probe(out)
+    assert info["has_video"] and info["video_codec"] in ("h264", "mpeg4")
+    assert info["duration"] == pytest.approx(engine.probe(demo_file)["duration"] - 4.5, abs=0.15)

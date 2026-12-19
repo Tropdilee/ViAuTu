@@ -50,6 +50,11 @@ class ChainSettings:
     track_noise: bool = True
     rnn_model: str = "std"
     rnn_mix: float = 0.85
+    fft_smoothing: int = 8             # afftdn gain smoothing: less "musical noise"
+    # Noise print: learn the noise from a pause in this file (start/length are set by the analysis)
+    noise_print: bool = True
+    noise_sample_start: float = 0.0
+    noise_sample_len: float = 0.0
 
     # Expander / gate between sentences
     gate_enabled: bool = False
@@ -82,6 +87,12 @@ class ChainSettings:
     exciter_amount: float = 1.5
     exciter_freq: float = 3000.0
 
+    # Mastering
+    master_enabled: bool = False
+    master_tilt_db: float = 0.0        # - = warmer, + = brighter (pivot ~1 kHz)
+    master_multiband: float = 0.0      # 0-100: gentle 3-band compression
+    master_warmth: float = 0.0         # 0-100: soft saturation
+
     # Final loudness
     loudness_enabled: bool = True
     target_lufs: float = -16.0
@@ -91,6 +102,8 @@ class ChainSettings:
     sample_rate: int = 48000
     output_channels: str = "mono"      # "mono" or "stereo"
     audio_bitrate_k: int = 160
+    video_codec: str = "h264"          # only used when cuts force re-encoding: "h264" or "hevc"
+    video_quality: int = 20            # CRF: lower = better and larger
 
     def copy(self):
         return copy.deepcopy(self)
@@ -180,6 +193,17 @@ def _preset_podcast():
     s.deesser_enabled = True
     s.leveler_strength = 35
     return s
+
+
+# Loudness targets per platform: (LUFS, true peak dBTP)
+LOUDNESS_TARGETS = {
+    "YouTube / online video": (-14.0, -1.0),
+    "Instagram / TikTok / Facebook": (-14.0, -1.0),
+    "Podcast (Spotify, Apple)": (-16.0, -1.0),
+    "Spraak (aanbevolen)": (-16.0, -1.5),
+    "Omroep / TV (EBU R128)": (-23.0, -1.0),
+    "Streaming dialoog (Netflix)": (-27.0, -2.0),
+}
 
 
 PRESETS = {

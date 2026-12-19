@@ -73,6 +73,14 @@ def default_output_path(input_path):
     return str(p.with_name(f"{p.stem}_verbeterd{suffix}"))
 
 
+def _rate(text):
+    try:
+        a, _, b = str(text).partition("/")
+        return float(a) / float(b or 1) if float(b or 1) else 0.0
+    except ValueError:
+        return 0.0
+
+
 def probe(path):
     res = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
@@ -104,6 +112,7 @@ def probe(path):
         "audio_bitrate": num(audio.get("bit_rate"), int) if audio else 0,
         "video_codec": video.get("codec_name") if video else None,
         "width": num(video.get("width"), int) if video else 0,
+        "fps": _rate(video.get("avg_frame_rate") or video.get("r_frame_rate")) if video else 0,
         "height": num(video.get("height"), int) if video else 0,
     }
     if audio and not info["duration"]:
@@ -139,53 +148,51 @@ def _g(x):
     return f"{x:.6g}"
 
 
-def build_chain(s: ChainSettings):
-    """Builds the FFmpeg filter chain (a list of filters) in a fixed, professional order."""
-    f = []
-    resampler = f"aresample={s.sample_rate}"
-    if has_soxr():
-        resampler += ":resampler=soxr:precision=28"
-    f.append(resampler)
-    f.append("aformat=sample_fmts=flt" + (":channel_layouts=mono" if s.mono else ""))
+def chain_parts(s: ChainSettings):
+    """The filter chain in three parts: (format, before noise reduction, noise reduction, after).
+
+    Split so the noise monitor can tap the signal around the denoiser, and the noise print can be
+    learned from a sample that runs through exactly the same filters first.
+    """
+    fmt = [f"aresample={s.sample_rate}" + (":resampler=soxr:precision=28" if has_soxr() else ""),
+           "aformat=sample_fmts=flt" + (":channel_layouts=mono" if s.mono else "")]
+    pre, dn, post = [], [], []
 
     # 1. Repair (before gain, so clipping detection sees the original levels)
     if s.declip:
-        f.append("adeclip")
+        pre.append("adeclip")
     if abs(s.pre_gain_db) >= 0.05:
-        f.append(f"volume={_g(s.pre_gain_db)}dB")
+        pre.append(f"volume={_g(s.pre_gain_db)}dB")
     if s.declick:
-        f.append("adeclick")
+        pre.append("adeclick")
 
     # 2. Low cut and hum
     if s.highpass_enabled:
         hp = f"highpass=f={_g(s.highpass_hz)}:p=2:t=q:w=0.707"
-        f.append(hp)
+        pre.append(hp)
         if s.highpass_steep:
-            f.append(hp)
+            pre.append(hp)
     if s.hum_enabled:
         nyquist = s.sample_rate / 2
         for h in range(1, int(s.hum_harmonics) + 1):
             fh = s.hum_freq * h
             if fh < nyquist * 0.9:
-                f.append(f"bandreject=f={_g(fh)}:t=q:w=15")
+                pre.append(f"bandreject=f={_g(fh)}:t=q:w=15")
 
     # 3. Noise reduction
-    mode = s.denoise_mode
-    if mode in ("rnn", "rnn+fft") and s.rnn_model in rnn_models_available():
-        f.append(f"arnndn=m={s.rnn_model}.rnnn:mix={_g(min(max(s.rnn_mix, 0.0), 1.0))}")
-    elif mode == "rnn+fft":
-        mode = "fft"
-    elif mode == "rnn":
-        mode = "fft"  # model missing: fall back to spectral
+    mode = effective_denoise_mode(s)
+    if mode in ("rnn", "rnn+fft"):
+        dn.append(f"arnndn=m={s.rnn_model}.rnnn:mix={_g(min(max(s.rnn_mix, 0.0), 1.0))}")
     if mode in ("fft", "rnn+fft"):
         nr = min(max(s.fft_reduction_db, 0.5), 60.0)
         nf = min(max(s.noise_floor_db, -80.0), -20.0)
-        f.append(f"afftdn=nr={_g(nr)}:nf={_g(nf)}:tn={1 if s.track_noise else 0}")
+        gs = int(min(max(s.fft_smoothing, 0), 50))
+        dn.append(f"afftdn=nr={_g(nr)}:nf={_g(nf)}:tn={1 if s.track_noise else 0}:gs={gs}")
 
     if s.gate_enabled:
         thr = min(max(_db_to_lin(s.gate_threshold_db), 1e-6), 1.0)
         rng = min(max(_db_to_lin(-abs(s.gate_range_db)), 1e-6), 1.0)
-        f.append(f"agate=threshold={_g(thr)}:range={_g(rng)}:ratio=3:attack=8:release=250:knee=2:detection=rms")
+        post.append(f"agate=threshold={_g(thr)}:range={_g(rng)}:ratio=3:attack=8:release=250:knee=2:detection=rms")
 
     # 4. Equalizer
     if s.eq_enabled:
@@ -194,15 +201,15 @@ def build_chain(s: ChainSettings):
             if not b.enabled or abs(b.gain) < 0.05 or b.freq >= nyquist * 0.95:
                 continue
             name = {"peak": "equalizer", "lowshelf": "lowshelf", "highshelf": "highshelf"}[b.kind]
-            f.append(f"{name}=f={_g(b.freq)}:t=q:w={_g(b.q)}:g={_g(b.gain)}")
+            post.append(f"{name}=f={_g(b.freq)}:t=q:w={_g(b.q)}:g={_g(b.gain)}")
 
     # 5. Dynamics
     if s.limiter_enabled:
         lim = min(max(_db_to_lin(s.limiter_ceiling_db), 0.0625), 1.0)
-        f.append(f"alimiter=limit={_g(lim)}:attack=1:release=60:level=0")
+        post.append(f"alimiter=limit={_g(lim)}:attack=1:release=60:level=0")
     if s.comp_enabled:
         knee = min(max(_db_to_lin(s.comp_knee_db), 1.0), 8.0)
-        f.append(
+        post.append(
             f"acompressor=threshold={_g(s.comp_threshold_db)}dB:ratio={_g(min(max(s.comp_ratio, 1), 20))}"
             f":attack={_g(s.comp_attack_ms)}:release={_g(s.comp_release_ms)}:knee={_g(knee)}"
         )
@@ -211,24 +218,133 @@ def build_chain(s: ChainSettings):
     if s.leveler_mode == "dynaudnorm":
         gauss = int(round(31 - strength * 24)) | 1
         maxgain = 3 + strength * 27
-        f.append(f"dynaudnorm=f=200:g={gauss}:m={_g(maxgain)}:p=0.9:t={_g(lev_thr)}:b=1")
+        post.append(f"dynaudnorm=f=200:g={gauss}:m={_g(maxgain)}:p=0.9:t={_g(lev_thr)}:b=1")
     elif s.leveler_mode == "speechnorm":
         exp = 1.5 + strength * 23.5
-        f.append(f"speechnorm=e={_g(exp)}:c=2:r=0.0002:f=0.001:p=0.9:t={_g(lev_thr)}:l=1")
+        post.append(f"speechnorm=e={_g(exp)}:c=2:r=0.0002:f=0.001:p=0.9:t={_g(lev_thr)}:l=1")
 
     # 6. Colour
     if s.deesser_enabled:
-        f.append(f"deesser=i={_g(min(max(s.deesser_intensity, 0), 1))}:m=0.5:f=0.5")
+        post.append(f"deesser=i={_g(min(max(s.deesser_intensity, 0), 1))}:m=0.5:f=0.5")
     if s.exciter_enabled:
         freq = min(max(s.exciter_freq, 2000), 12000)
-        f.append(f"aexciter=amount={_g(s.exciter_amount)}:drive=6:blend=0:freq={_g(freq)}:ceil=16000")
+        post.append(f"aexciter=amount={_g(s.exciter_amount)}:drive=6:blend=0:freq={_g(freq)}:ceil=16000")
     if s.lowpass_enabled and s.lowpass_hz < s.sample_rate / 2 * 0.95:
-        f.append(f"lowpass=f={_g(s.lowpass_hz)}:p=2")
-    return f
+        post.append(f"lowpass=f={_g(s.lowpass_hz)}:p=2")
+
+    # 7. Mastering: tone tilt around ~1 kHz, gentle 3-band compression, warmth (soft saturation)
+    if s.master_enabled:
+        tilt = min(max(s.master_tilt_db, -6.0), 6.0)
+        if abs(tilt) >= 0.1:
+            post.append(f"lowshelf=f=300:t=q:w=0.6:g={_g(-tilt / 2)}")
+            post.append(f"highshelf=f=3000:t=q:w=0.6:g={_g(tilt / 2)}")
+        amount = min(max(s.master_multiband, 0.0), 100.0) / 100.0
+        if amount > 0.01:
+            thr = -24 - 8 * amount
+            out = thr + (0 - thr) / (1 + 3 * amount)
+            curve = f"-90/-90,{_g(thr)}/{_g(thr)},0/{_g(out)}"
+            post.append(f"mcompand=args='0.008,0.15 6 {curve} 250 | 0.004,0.08 6 {curve} 4000 "
+                        f"| 0.002,0.05 6 {curve} 22000'")
+        warmth = min(max(s.master_warmth, 0.0), 100.0) / 100.0
+        if warmth > 0.01:
+            drive = 1 + 8 * warmth
+            post += [f"volume={_g(drive)}dB", "asoftclip=type=tanh:oversample=4", f"volume={_g(-drive)}dB"]
+    return fmt, pre, dn, post
+
+
+def effective_denoise_mode(s: ChainSettings):
+    """The noise reduction that will really run (neural falls back to spectral without its model)."""
+    mode = s.denoise_mode
+    if mode in ("rnn", "rnn+fft") and s.rnn_model not in rnn_models_available():
+        return "fft"
+    return mode
+
+
+def build_chain(s: ChainSettings):
+    """Builds the FFmpeg filter chain (a list of filters) in a fixed, professional order."""
+    fmt, pre, dn, post = chain_parts(s)
+    return fmt + pre + dn + post
 
 
 def chain_string(s: ChainSettings):
     return ",".join(build_chain(s))
+
+
+def noise_print_active(s: ChainSettings):
+    return (s.noise_print and s.noise_sample_len >= 0.3
+            and effective_denoise_mode(s) in ("fft", "rnn+fft"))
+
+
+@functools.lru_cache(maxsize=64)
+def _latency(chain, sample_rate):
+    """Delay (in samples) that a filter chain adds, measured by sending one click through it.
+
+    Spectral (afftdn) and neural (arnndn) noise reduction delay the sound by 25 and 10 ms; without
+    compensation the audio would lag the picture and A/B in the preview would not line up.
+    """
+    if not chain:
+        return 0
+    at = sample_rate // 2
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+           f"aevalsrc='if(eq(n\\,{at})\\,0.5\\,0)':s={sample_rate}:d=1.5",
+           "-af", f"aformat=sample_fmts=flt:channel_layouts=mono,{chain}", "-ac", "1", "-f", "f32le", "-"]
+    res = subprocess.run(cmd, capture_output=True, cwd=str(MODELS_DIR), **NO_WINDOW)
+    x = np.frombuffer(res.stdout, dtype=np.float32)
+    if res.returncode != 0 or len(x) <= at or float(np.max(np.abs(x))) < 1e-4:
+        return 0
+    return max(int(np.argmax(np.abs(x))) - at, 0)
+
+
+def audio_graph(s: ChainSettings, sampled=False, monitor=False, extra=None):
+    """filter_complex for the chain. Input [0:a:0] is the audio, [1:a:0] the noise sample when `sampled`.
+
+    - sampled: the sample runs through the chain first while afftdn learns its noise print from it;
+      it is cut off again afterwards.
+    - monitor: instead of the result, outputs what the noise reduction removed (dry minus denoised).
+    - The chain's own delay is compensated, so the output lines up with the input sample for sample.
+    """
+    fmt, pre, dn, post = chain_parts(s)
+    f = ",".join(fmt)
+    head, src = "", "[0:a:0]"
+    skip = 0
+    if sampled:
+        L = s.noise_sample_len
+        head = (f"[1:a:0]{f}[ns];[0:a:0]{f}[ms];[ns][ms]concat=n=2:v=0:a=1,"
+                f"asendcmd=c='0.02 afftdn sn start;{L - 0.02:.3f} afftdn sn stop'")
+        skip = int(round(L * s.sample_rate))
+    else:
+        head = f"{src}{f}"
+    if monitor:
+        body = ",".join(pre + ["asplit=2[dry][wet]"])
+        delay = _latency(",".join(pre + dn), s.sample_rate) - _latency(",".join(pre), s.sample_rate)
+        g = (f"{head},{body};[wet]{','.join(dn) or 'anull'}[den];"
+             f"[dry]adelay=delays={max(delay, 0)}S:all=1[dd];[dd][den]amix=inputs=2:weights=1 -1:normalize=0")
+        latency = max(delay, 0) + _latency(",".join(pre), s.sample_rate)
+    else:
+        rest = ",".join(pre + dn + post)
+        g = f"{head}" + (f",{rest}" if rest else "")
+        latency = _latency(rest, s.sample_rate)
+    if skip + latency:
+        g += f",atrim=start_sample={skip + latency},asetpts=PTS-STARTPTS"
+    if latency:
+        g += f",apad=pad_len={latency}"
+    if extra:
+        g += f",{extra}"
+    return g + "[aout]"
+
+
+def chain_inputs(input_path, s: ChainSettings, start=None, duration=None, monitor=False, extra=None):
+    """ffmpeg arguments: inputs + filter_complex + map, for the chain on (part of) one file."""
+    args = []
+    if start is not None:
+        args += ["-ss", f"{start:.3f}"]
+    if duration is not None:
+        args += ["-t", f"{duration:.3f}"]
+    args += ["-i", str(input_path)]
+    sampled = noise_print_active(s)
+    if sampled:
+        args += ["-ss", f"{s.noise_sample_start:.3f}", "-t", f"{s.noise_sample_len:.3f}", "-i", str(input_path)]
+    return args + ["-filter_complex", audio_graph(s, sampled, monitor, extra), "-map", "[aout]", "-vn"]
 
 
 # ---------------------------------------------------------------- running ffmpeg
@@ -322,8 +438,12 @@ def final_audio_filter(measured, s: ChainSettings):
 
 # ---------------------------------------------------------------- preview
 
-def render_preview(runner, input_path, start, duration, s: ChainSettings, workdir, match_loudness=True):
-    """Renders the original and processed excerpt as 16-bit wav files, both ready to play."""
+def render_preview(runner, input_path, start, duration, s: ChainSettings, workdir, match_loudness=True,
+                   monitor=False):
+    """Renders the original and processed excerpt as 16-bit wav files, both ready to play.
+
+    monitor=True: the processed file holds what the noise reduction removes (made audible).
+    """
     src_raw = os.path.join(workdir, "a_raw.wav")
     proc_raw = os.path.join(workdir, "b_raw.wav")
     src_out = os.path.join(workdir, "preview_original.wav")
@@ -332,10 +452,12 @@ def render_preview(runner, input_path, start, duration, s: ChainSettings, workdi
 
     runner.run(seek + ["-af", f"aresample={s.sample_rate},aformat=channel_layouts=mono",
                        "-c:a", "pcm_f32le", src_raw])
-    runner.run(seek + ["-af", chain_string(s), "-c:a", "pcm_f32le", proc_raw])
+    runner.run(chain_inputs(input_path, s, start, duration, monitor=monitor) + ["-c:a", "pcm_f32le", proc_raw])
 
-    measured = runner.measure_loudness(proc_raw, s) if s.loudness_enabled else None
-    runner.run(["-i", proc_raw, "-af", final_audio_filter(measured, s), "-c:a", "pcm_s16le", proc_out])
+    measured = runner.measure_loudness(proc_raw, s) if (s.loudness_enabled or monitor) else None
+    final = final_audio_filter(measured, s) if not monitor else (
+        f"{loudnorm_apply(measured, s)},aresample={s.sample_rate}")
+    runner.run(["-i", proc_raw, "-af", final, "-c:a", "pcm_s16le", proc_out])
 
     if match_loudness:
         measured_src = runner.measure_loudness(src_raw, s)
@@ -346,11 +468,94 @@ def render_preview(runner, input_path, start, duration, s: ChainSettings, workdi
     return src_out, proc_out
 
 
+# ---------------------------------------------------------------- cutting
+
+def keep_segments(cuts, duration):
+    """The parts that remain after removing `cuts` (list of (start, end)) from 0..duration."""
+    keep, pos = [], 0.0
+    for a, b in normalize_cuts(cuts, duration):
+        if a - pos > 0.01:
+            keep.append((pos, a))
+        pos = b
+    if duration - pos > 0.01:
+        keep.append((pos, duration))
+    return keep
+
+
+def normalize_cuts(cuts, duration=None):
+    """Sorted, merged, clamped cut ranges."""
+    out = []
+    for a, b in sorted((min(a, b), max(a, b)) for a, b in cuts or []):
+        a = max(a, 0.0)
+        if duration is not None:
+            b = min(b, duration)
+        if b - a < 0.01:
+            continue
+        if out and a <= out[-1][1] + 0.005:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def cut_graph(keep, kind, source, fade=0.008):
+    """filter_complex lines that keep only the `keep` ranges of `source` (e.g. "0:a" or "0:v").
+
+    kind "a": audio, output [a]; every piece gets an 8 ms fade in and out so the joins do not click.
+    kind "v": video, output [v].
+    """
+    n = len(keep)
+    split = "asplit" if kind == "a" else "split"
+    lines = [f"[{source}]{split}={n}" + "".join(f"[s{kind}{i}]" for i in range(n))] if n > 1 else \
+            [f"[{source}]{'anull' if kind == 'a' else 'null'}[s{kind}0]"]
+    for i, (start, end) in enumerate(keep):
+        if kind == "a":
+            length = end - start
+            fd = min(fade, length / 4)
+            lines.append(f"[sa{i}]atrim=start={start:.4f}:end={end:.4f},asetpts=PTS-STARTPTS,"
+                         f"afade=t=in:d={fd:.4f},afade=t=out:st={max(length - fd, 0):.4f}:d={fd:.4f}[pa{i}]")
+        else:
+            lines.append(f"[sv{i}]trim=start={start:.4f}:end={end:.4f},setpts=PTS-STARTPTS[pv{i}]")
+    lines.append("".join(f"[p{kind}{i}]" for i in range(n))
+                 + f"concat=n={n}:v={1 if kind == 'v' else 0}:a={1 if kind == 'a' else 0}[{kind}]")
+    return ";\n".join(lines)
+
+
+@functools.lru_cache(maxsize=1)
+def video_encoders():
+    out = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True,
+                         **NO_WINDOW).stdout
+    return {name for name in ("libx264", "libx265") if f" {name} " in out}
+
+
+def video_encode_args(s: ChainSettings):
+    encoders = video_encoders()
+    crf = int(min(max(s.video_quality, 14), 32))
+    if s.video_codec == "hevc" and "libx265" in encoders:
+        return ["-c:v", "libx265", "-crf", str(crf + 4), "-preset", "medium", "-tag:v", "hvc1", "-pix_fmt", "yuv420p"]
+    if "libx264" in encoders:
+        return ["-c:v", "libx264", "-crf", str(crf), "-preset", "medium", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "mpeg4", "-q:v", "3"]
+
+
+def thumbnail_strip(path, duration, out_png, count=24, height=72):
+    """One PNG with `count` frames side by side, evenly spread over the video (for the timeline)."""
+    rate = max(count / max(duration, 0.1), 0.001)
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(path), "-an",
+           "-vf", f"fps={rate:.6f},scale=-2:{height},tile={count}x1", "-frames:v", "1", str(out_png)]
+    res = subprocess.run(cmd, capture_output=True, **NO_WINDOW)
+    return out_png if res.returncode == 0 and Path(out_png).exists() else None
+
+
 # ---------------------------------------------------------------- full processing
 
 def process_video(runner, input_path, output_path, s: ChainSettings, ts: TranscribeSettings,
-                  progress=None, stage=None):
-    """Full pipeline. Returns (output_path, transcript_paths)."""
+                  progress=None, stage=None, cuts=None):
+    """Full pipeline. Returns (output_path, transcript_paths).
+
+    cuts: list of (start, end) ranges to remove. Without cuts the picture is copied untouched; with
+    cuts it has to be re-encoded (cuts land on exact frames, not just on keyframes).
+    """
     input_path = str(Path(input_path).resolve())
     output_path = str(Path(output_path).resolve())
     if Path(input_path) == Path(output_path):
@@ -359,13 +564,22 @@ def process_video(runner, input_path, output_path, s: ChainSettings, ts: Transcr
     if not info["has_audio"]:
         raise RuntimeError(tr("Dit bestand bevat geen audiospoor."))
     duration = info["duration"] or None
+    cuts = normalize_cuts(cuts, duration) if cuts else []
+    keep = keep_segments(cuts, duration) if cuts and duration else None
+    if keep is not None and not keep:
+        raise RuntimeError(tr("Er blijft niets over na het knippen."))
+    out_duration = sum(b - a for a, b in keep) if keep else duration
 
-    plan = [("Audioketen toepassen", 0.55), ("Luidheid meten", 0.1), ("Video samenstellen", 0.35)]
+    plan = [("Audioketen toepassen", 0.45), ("Luidheid meten", 0.1),
+            ("Video samenstellen", 0.45 if not keep else 0.6)]
+    if keep:
+        plan.insert(1, ("Knippen", 0.1))
     if ts.enabled:
         plan = [(n, w * 0.6) for n, w in plan] + [("Transcriberen", 0.4)]
+    total = sum(w for _, w in plan)
     offsets, acc = {}, 0.0
     for name, weight in plan:
-        offsets[name] = (acc, weight)
+        offsets[name] = (acc / total, weight / total)
         acc += weight
 
     def step(name):
@@ -378,9 +592,22 @@ def process_video(runner, input_path, output_path, s: ChainSettings, ts: Transcr
     clean_wav = os.path.join(workdir, "clean.wav")
     try:
         runner.log(tr("Filterketen: {chain}").format(chain=chain_string(s)))
+        if noise_print_active(s):
+            runner.log(tr("Ruisprofiel uit {start}–{end} s").format(
+                start=f"{s.noise_sample_start:.1f}", end=f"{s.noise_sample_start + s.noise_sample_len:.1f}"))
         cb = step("Audioketen toepassen")
-        runner.run(["-i", input_path, "-map", "0:a:0", "-vn", "-af", chain_string(s),
-                    "-c:a", "pcm_f32le", clean_wav], duration, cb)
+        runner.run(chain_inputs(input_path, s) + ["-c:a", "pcm_f32le", clean_wav], duration, cb)
+
+        if keep:
+            cb = step("Knippen")
+            runner.log(tr("Knippen: {n} delen blijven over, {d} s van de {t} s").format(
+                n=len(keep), d=f"{out_duration:.1f}", t=f"{duration:.1f}"))
+            cut_wav = os.path.join(workdir, "clean_cut.wav")
+            audio_script = os.path.join(workdir, "cut_audio.txt")
+            Path(audio_script).write_text(cut_graph(keep, "a", "0:a"), encoding="utf-8")
+            runner.run(["-i", clean_wav, "-filter_complex_script", audio_script, "-map", "[a]",
+                        "-c:a", "pcm_f32le", cut_wav], out_duration, cb)
+            clean_wav = cut_wav
 
         cb = step("Luidheid meten")
         measured = runner.measure_loudness(clean_wav, s) if s.loudness_enabled else None
@@ -393,20 +620,28 @@ def process_video(runner, input_path, output_path, s: ChainSettings, ts: Transcr
         cb = step("Video samenstellen")
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         channels = "1" if s.output_channels == "mono" else "2"
-        args = ["-i", input_path, "-i", clean_wav]
-        if info["has_video"]:
-            args += ["-map", "0:v:0", "-c:v", "copy"]
-        args += ["-map", "1:a:0", "-af", final_audio_filter(measured, s), "-ac", channels,
-                 "-c:a", "aac", "-b:a", f"{int(s.audio_bitrate_k)}k", "-map_metadata", "0"]
+        audio_out = ["-ac", channels, "-c:a", "aac", "-b:a", f"{int(s.audio_bitrate_k)}k", "-map_metadata", "0"]
+        if keep and info["has_video"]:
+            # The audio is already cut; the picture gets the same pieces and must be re-encoded
+            vscript = os.path.join(workdir, "cut_video.txt")
+            Path(vscript).write_text(cut_graph(keep, "v", "0:v") + f";\n[1:a]{final_audio_filter(measured, s)}[a]",
+                                     encoding="utf-8")
+            args = ["-i", input_path, "-i", clean_wav, "-filter_complex_script", vscript,
+                    "-map", "[v]", "-map", "[a]"] + video_encode_args(s) + audio_out
+        else:
+            args = ["-i", input_path, "-i", clean_wav]
+            if info["has_video"]:
+                args += ["-map", "0:v:0", "-c:v", "copy"]
+            args += ["-map", "1:a:0", "-af", final_audio_filter(measured, s)] + audio_out
         if Path(output_path).suffix.lower() in (".mp4", ".m4v", ".mov"):
             args += ["-movflags", "+faststart"]
-        runner.run(args + [output_path], duration, cb)
+        runner.run(args + [output_path], out_duration, cb)
 
         transcripts = []
         if ts.enabled:
             step("Transcriberen")
             transcripts = transcribe(runner, clean_wav, output_path, input_path, ts,
-                                     offsets["Transcriberen"], progress, duration, workdir)
+                                     offsets["Transcriberen"], progress, out_duration, workdir)
         if progress:
             progress(1.0)
         return output_path, transcripts

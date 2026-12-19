@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.1.0
+
+- Noise reduction: learns a noise print from a pause in the recording (afftdn sample mode), gain smoothing
+  against musical noise, and neural + spectral for noisy files. On a phone recording (SNR 16 dB) the noise
+  dropped 23 dB further than before and the DNSMOS score rose from 2.12 to 2.79.
+- Noise monitor: B plays what the noise reduction removes.
+- Fixed: the noise filters delayed the audio by up to 36 ms against the picture (and A against B in the
+  preview). The chain's delay is now measured and compensated.
+- Spectrum & EQ: zoom (scroll, drag, presets), layers you can switch on and off from the legend, a measured
+  after-processing spectrum, a readout at the cursor and an EQ range of ±6 to ±24 dB.
+- Video editing: player, timeline with thumbnails and waveform, in/out selection, cut out or keep only a
+  selection, undo/redo, automatic removal of long pauses. Cuts are exact (the picture is re-encoded as H.264
+  or H.265 only when something was cut).
+- Mastering module (tone tilt, 3-band compression, warmth) and loudness targets per platform.
+- macOS DMGs can be built on Linux (packaging/macos_dmg_from_linux.py).
+
 ## 3.0.0: ViAuTu Studio
 
 - New interface: dark studio theme, waveform overview with speech detection, interactive spectrum/EQ graph,

@@ -38,6 +38,28 @@ env/
 *.opus
 *.srt
 *_transcript.txt
+# Same with uppercase extensions (phones and cameras often write VIDEO.MP4)
+*.MP4
+*.M4V
+*.MOV
+*.MKV
+*.AVI
+*.WEBM
+*.MTS
+*.M2TS
+*.3GP
+*.WMV
+*.FLV
+*.MPG
+*.MPEG
+*.WAV
+*.MP3
+*.M4A
+*.AAC
+*.FLAC
+*.OGG
+*.OPUS
+*.SRT
 verbeterd/
 
 # Older versions and local copies (not part of the project)
@@ -48,7 +70,7 @@ verbeterd/
 /python.txt
 
 # Extra files
-crypto-scanner-for-friend/
+Video_to_edit
 
 # Editors and operating systems
 .idea/

@@ -27,6 +27,12 @@ the picture untouched. Built for real-world recordings: bodycams, dashcams, phon
   before/after values for loudness, SNR, consonant shortfall, level spread and DNSMOS quality.
 - **Lossless picture.** The video stream is copied, never re-encoded. Only the sound is rebuilt.
 - **Batch processing.** Process a whole folder, each file with its own analysis.
+- **Video editing.** Cut out parts, keep only a selection or remove long pauses automatically, on a timeline
+  with thumbnails and the waveform. Without cuts the picture is copied untouched.
+- **Mastering and platform loudness.** Tone tilt, multiband compression and warmth; loudness targets for
+  YouTube, podcasts, TV and streaming.
+- **Noise print.** The noise reduction learns the background from a pause in your recording, and a noise
+  monitor lets you hear exactly what it removes.
 - **Transcription.** Whisper (faster-whisper) produces a text file and SRT subtitles.
 - **Dutch and English interface**, switchable live from *View → Taal / Language*.
 

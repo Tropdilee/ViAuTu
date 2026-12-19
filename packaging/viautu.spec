@@ -39,7 +39,7 @@ a = Analysis(
     pathex=[str(ROOT)],
     binaries=binaries,
     datas=datas,
-    hiddenimports=["PyQt6.QtMultimedia", "viautu.selftest"],   # imported lazily
+    hiddenimports=["PyQt6.QtMultimedia", "PyQt6.QtMultimediaWidgets", "viautu.selftest"],   # imported lazily
     excludes=["tkinter", "matplotlib", "pandas", "scipy", "IPython", "pytest",
               "PyQt6.QtWebEngineCore", "PyQt6.QtWebEngineWidgets", "PyQt6.QtQml", "PyQt6.QtQuick",
               "PyQt6.Qt3DCore", "PyQt6.QtBluetooth", "PyQt6.QtSql", "PyQt6.QtTest", "PyQt6.QtDesigner"],

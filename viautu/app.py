@@ -12,17 +12,18 @@ from PyQt6.QtGui import QActionGroup, QDesktopServices, QKeySequence
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog,
                              QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                              QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton,
-                             QScrollArea, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
-                             QWidget)
+                             QListWidget, QScrollArea, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem,
+                             QTabWidget, QVBoxLayout, QWidget, QDoubleSpinBox)
 
 from . import __version__, engine, i18n, quality
 from . import theme as T
 from .analyzer import adapt_levels, recommend
 from .i18n import tr
-from .settings import PRESETS, ChainSettings, TranscribeSettings
-from .widgets import (Chip, FindingItem, Logo, MetricTile, ModuleCard, ParamSlider, SpectrumEqView, WaveformView,
-                      divider, label, make_app_icon)
-from .workers import AnalyzeWorker, BatchWorker, ExportWorker, PreviewWorker, TuneWorker, cleanup_dir
+from .settings import LOUDNESS_TARGETS, PRESETS, ChainSettings, TranscribeSettings
+from .widgets import (SPECTRUM_LAYERS, Chip, FindingItem, LegendToggle, Logo, MetricTile, ModuleCard, ParamSlider,
+                      SpectrumEqView, TimelineView, WaveformView, divider, label, make_app_icon)
+from .workers import (AnalyzeWorker, BatchWorker, ExportWorker, PreviewWorker, ThumbWorker, TuneWorker,
+                      cleanup_dir)
 
 ROOT = Path(__file__).resolve().parent.parent
 VIDEO_EXTS = ["mp4", "m4v", "mov", "mkv", "avi", "webm", "mts", "m2ts", "3gp", "wmv", "flv", "mpg", "mpeg",
@@ -57,6 +58,10 @@ def set_path(obj, path, value):
 
 def fmt_time(t):
     return f"{int(t // 60)}:{int(t % 60):02d}"
+
+
+def fmt_time_ms(t):
+    return f"{int(t // 60)}:{t % 60:05.2f}"
 
 
 # ------------------------------------------------------------------ A/B player
@@ -148,6 +153,71 @@ class ABPlayer(QObject):
             self.position.emit(0.0)
 
 
+class VideoPlayer(QObject):
+    """Plays the original video in the editor; the window skips removed ranges while it plays."""
+
+    position = pyqtSignal(float)
+    playing = pyqtSignal(bool)
+
+    def __init__(self):
+        super().__init__()
+        self.available = False
+        try:
+            import importlib
+            from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
+            importlib.import_module("PyQt6.QtMultimediaWidgets")   # the editor's video widget must exist too
+            self._QMediaPlayer = QMediaPlayer
+            self.player, self.out = QMediaPlayer(), QAudioOutput()
+            self.player.setAudioOutput(self.out)
+            self.player.playbackStateChanged.connect(
+                lambda st: self.playing.emit(st == QMediaPlayer.PlaybackState.PlayingState))
+            self.available = True
+        except Exception:
+            self.player = None
+        self.timer = QTimer(self)
+        self.timer.setInterval(40)
+        self.timer.timeout.connect(lambda: self.position.emit(self.position_s()))
+        self.loaded = None
+
+    def attach(self, widget):
+        if self.available:
+            self.player.setVideoOutput(widget)
+
+    def load(self, path):
+        if self.available and path != self.loaded:
+            self.player.setSource(QUrl.fromLocalFile(path))
+            self.loaded = path
+
+    def position_s(self):
+        return self.player.position() / 1000 if self.available else 0.0
+
+    def is_playing(self):
+        return self.available and self.player.playbackState() == self._QMediaPlayer.PlaybackState.PlayingState
+
+    def toggle(self):
+        if not self.available or not self.loaded:
+            return
+        if self.is_playing():
+            self.player.pause()
+            self.timer.stop()
+        else:
+            self.player.play()
+            self.timer.start()
+
+    def pause(self):
+        if self.is_playing():
+            self.toggle()
+
+    def seek(self, t):
+        if self.available:
+            self.player.setPosition(int(max(t, 0) * 1000))
+            self.position.emit(max(t, 0))
+
+    def set_muted(self, muted):
+        if self.available:
+            self.out.setMuted(muted)
+
+
 # ------------------------------------------------------------------ main window
 
 class MainWindow(QMainWindow):
@@ -179,6 +249,12 @@ class MainWindow(QMainWindow):
         self.player = ABPlayer()
         self.player.position.connect(self._on_play_position)
         self.player.playing.connect(self._on_playing)
+        self.video = VideoPlayer()
+        self.video.position.connect(self._on_video_position)
+        self.video.playing.connect(lambda on: self.btn_vplay.setText("❚❚" if on else "▶"))
+        self.cuts, self.cut_undo, self.cut_redo = [], [], []
+        self.thumb_pixmap = None
+        self.thumb_worker = None
 
         self.preview_timer = QTimer(self)
         self.preview_timer.setSingleShot(True)
@@ -218,6 +294,12 @@ class MainWindow(QMainWindow):
         idx = self.cmb_len.findData(self.qs.value("preview_len", 15, type=int))
         if idx >= 0:
             self.cmb_len.setCurrentIndex(idx)
+        layers = self._load_json("spectrum_layers", dict, dict)
+        for key, toggle in self.legend_toggles.items():
+            toggle.setChecked(bool(layers.get(key, self.spectrum.layers[key])))
+            self.spectrum.set_layer(key, toggle.isChecked())
+        i = self.cmb_eq_range.findData(self.qs.value("eq_range", 18, type=int))
+        self.cmb_eq_range.setCurrentIndex(max(i, 0))
 
     def _save_state(self):
         self.qs.setValue("chain", json.dumps(self.settings.to_dict()))
@@ -231,7 +313,13 @@ class MainWindow(QMainWindow):
         self.qs.setValue("live_preview", self.chk_live.isChecked())
         self.qs.setValue("auto_ai", self.chk_auto_ai.isChecked())
         self.qs.setValue("preview_len", self.cmb_len.currentData())
+        self.qs.setValue("eq_range", self.cmb_eq_range.currentData())
+        self._save_layers()
         self.qs.sync()
+
+    def _save_layers(self):
+        if hasattr(self, "legend_toggles"):
+            self.qs.setValue("spectrum_layers", json.dumps({k: t.isChecked() for k, t in self.legend_toggles.items()}))
 
     # ---------------------------------------------------------- layout
 
@@ -323,9 +411,39 @@ class MainWindow(QMainWindow):
         return card, v
 
     def _build_stage(self):
+        """Left side: a switch between the sound view and the video editor."""
         stage = QWidget()
         v = QVBoxLayout(stage)
-        v.setContentsMargins(18, 16, 14, 16)
+        v.setContentsMargins(18, 12, 14, 0)
+        v.setSpacing(0)
+        switch = QHBoxLayout()
+        switch.setSpacing(0)
+        self.btn_view_sound = QPushButton("♪  " + tr("Geluid"))
+        self.btn_view_video = QPushButton("▣  " + tr("Video bewerken"))
+        grp = QButtonGroup(self.btn_view_sound)
+        for b, pos, i in ((self.btn_view_sound, "left", 0), (self.btn_view_video, "right", 1)):
+            b.setCheckable(True)
+            b.setProperty("variant", "seg")
+            b.setProperty("pos", pos)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            grp.addButton(b)
+            b.clicked.connect(lambda _=False, i=i: self.set_stage_page(i))
+            switch.addWidget(b)
+        self.btn_view_sound.setChecked(True)
+        self.btn_view_sound.setToolTip(tr("Geluid analyseren, beluisteren en afstellen (F2)"))
+        self.btn_view_video.setToolTip(tr("Video knippen: begin en eind, stukken eruit, lange stiltes (F3)"))
+        switch.addStretch()
+        v.addLayout(switch)
+        self.stage_stack = QStackedWidget()
+        self.stage_stack.addWidget(self._build_sound_page())
+        self.stage_stack.addWidget(self._build_editor_page())
+        v.addWidget(self.stage_stack, 1)
+        return stage
+
+    def _build_sound_page(self):
+        stage = QWidget()
+        v = QVBoxLayout(stage)
+        v.setContentsMargins(0, 12, 0, 16)
         v.setSpacing(14)
 
         self.chip_speech = Chip()
@@ -382,16 +500,55 @@ class MainWindow(QMainWindow):
         self.cmb_len.setCurrentIndex(1)
         self.cmb_len.setToolTip(tr("Lengte van het previewfragment"))
         self.cmb_len.currentIndexChanged.connect(self._on_len_changed)
-        for w in (self.chk_match, self.chk_live, self.cmb_len):
+        self.chk_monitor = QCheckBox(tr("Ruis-monitor"))
+        self.chk_monitor.setToolTip(tr("B speelt af wat de ruisonderdrukking weghaalt (luider gemaakt).\n"
+                                       "Hoor je daar stem in, dan staat de ruisonderdrukking te sterk."))
+        self.chk_monitor.toggled.connect(self._on_monitor_toggled)
+        for w in (self.chk_match, self.chk_monitor, self.chk_live, self.cmb_len):
             tr_row.addWidget(w)
         cv.addLayout(tr_row)
         v.addWidget(card)
 
-        card, cv = self._card(tr("Spectrum & equalizer"))
         self.spectrum = SpectrumEqView()
         self.spectrum.edited.connect(lambda: self.on_settings_changed("graph"))
         self.spectrum.editFinished.connect(lambda: self.schedule_preview(250))
+        tools = []
+        for txt, fn, tip in (("−", lambda: self.spectrum.zoom(1.25), tr("Uitzoomen (of scroll in de grafiek)")),
+                             ("+", lambda: self.spectrum.zoom(0.8), tr("Inzoomen (of scroll in de grafiek)")),
+                             (tr("Spraak"), lambda: self.spectrum.set_view(80, 8000), tr("Spraakbereik: 80 Hz – 8 kHz")),
+                             (tr("Medeklinkers"), lambda: self.spectrum.set_view(800, 6000),
+                              tr("Medeklinkerbereik: 800 Hz – 6 kHz, waar de verstaanbaarheid zit")),
+                             (tr("Alles"), self.spectrum.reset_view, tr("Volledig bereik: 20 Hz – 20 kHz"))):
+            b = QPushButton(txt)
+            b.setProperty("variant", "ghost")
+            b.setToolTip(tip)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, fn=fn: fn())
+            tools.append(b)
+        self.cmb_eq_range = QComboBox()
+        for db in (6, 12, 18, 24):
+            self.cmb_eq_range.addItem(f"EQ ±{db} dB", db)
+        self.cmb_eq_range.setToolTip(tr("Bereik van de rechter as (EQ-versterking): kleiner = fijner afstellen"))
+        self.cmb_eq_range.currentIndexChanged.connect(
+            lambda _: self.spectrum.set_eq_range(self.cmb_eq_range.currentData()))
+        tools.append(self.cmb_eq_range)
+        card, cv = self._card(tr("Spectrum & equalizer"), tools)
         cv.addWidget(self.spectrum, 1)
+        legend = QGridLayout()
+        legend.setHorizontalSpacing(6)
+        legend.setVerticalSpacing(6)
+        self.legend_toggles = {}
+        for i, (key, (colour, style, text, tip)) in enumerate(SPECTRUM_LAYERS.items()):
+            t = LegendToggle(colour, style, tr(text), tr(tip))
+            t.toggled.connect(lambda on, k=key: (self.spectrum.set_layer(k, on), self._save_layers()))
+            self.legend_toggles[key] = t
+            legend.addWidget(t, i // 4, i % 4)
+        cv.addLayout(legend)
+        cv.addWidget(label(tr("Horizontaal: frequentie (logaritmisch). Linker as: niveau van het spectrum in dB "
+                              "(0 = hoogste piek). Rechter as: versterking van de EQ in dB. In de grafiek: scroll = "
+                              "zoomen, slepen = verschuiven, dubbelklik = alles tonen. Op een knooppunt: slepen = "
+                              "frequentie en versterking, scroll = breedte (Q), dubbelklik = 0 dB, rechtsklik = aan/uit. "
+                              "Klik op een legenda-item om die laag te tonen of te verbergen."), "Faint", wrap=True))
         v.addWidget(card, 1)
 
         meters = QHBoxLayout()
@@ -414,6 +571,128 @@ class MainWindow(QMainWindow):
             meters.addWidget(t)
         v.addLayout(meters)
         return stage
+
+    def _build_editor_page(self):
+        """Video editor: player, timeline with thumbnails, cut tools and automatic pause removal."""
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.setContentsMargins(0, 12, 0, 16)
+        v.setSpacing(12)
+
+        card, cv = self._card(tr("Video"))
+        self.video_holder = QVBoxLayout()
+        self.video_widget = None
+        if self.video.available:
+            from PyQt6.QtMultimediaWidgets import QVideoWidget
+            self.video_widget = QVideoWidget()
+            self.video_widget.setMinimumHeight(240)
+            self.video_widget.setStyleSheet("background: #000;")
+            self.video.attach(self.video_widget)
+            cv.addWidget(self.video_widget, 1)
+        else:
+            cv.addWidget(label(tr("Videoweergave niet beschikbaar (QtMultimedia ontbreekt)."), "Dim"))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.btn_vplay = QPushButton("▶")
+        self.btn_vplay.setObjectName("Play")
+        self.btn_vplay.setToolTip(tr("Afspelen / pauzeren (spatiebalk). Weggeknipte stukken worden overgeslagen."))
+        self.btn_vplay.clicked.connect(self.video_toggle)
+        row.addWidget(self.btn_vplay)
+        for txt, fn, tip in (("⏮", lambda: self.video_seek(0.0), tr("Naar het begin (Home)")),
+                             ("◀", lambda: self.video_step(-1), tr("Eén beeld terug (←)")),
+                             ("▶", lambda: self.video_step(1), tr("Eén beeld vooruit (→)"))):
+            b = QPushButton(txt)
+            b.setProperty("variant", "ghost")
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, fn=fn: fn())
+            row.addWidget(b)
+        self.lbl_vtime = label("0:00.00 / 0:00.00", "Dim")
+        self.lbl_vtime.setMinimumWidth(150)
+        row.addWidget(self.lbl_vtime)
+        row.addStretch()
+        self.chk_vmute = QCheckBox(tr("Origineel geluid"))
+        self.chk_vmute.setChecked(True)
+        self.chk_vmute.setToolTip(tr("Het originele geluid van de video meespelen. Het verbeterde geluid hoor je in "
+                                     "Geluid en na het exporteren."))
+        self.chk_vmute.toggled.connect(lambda on: self.video.set_muted(not on))
+        row.addWidget(self.chk_vmute)
+        self.lbl_out_dur = label("", "H3")
+        row.addWidget(self.lbl_out_dur)
+        cv.addLayout(row)
+        v.addWidget(card, 3)
+
+        card, cv = self._card(tr("Tijdlijn"))
+        self.timeline = TimelineView()
+        self.timeline.seek.connect(self.video_seek)
+        self.timeline.selectionChanged.connect(lambda a, b: self._update_edit_buttons())
+        cv.addWidget(self.timeline)
+        cv.addSpacing(4)
+        tools = QHBoxLayout()
+        tools.setSpacing(6)
+        self.edit_buttons = {}
+        for key, txt, fn, tip in (
+                ("in", tr("[ Begin"), self.edit_set_in, tr("Begin van de selectie op de afspeelkop (I)")),
+                ("out", tr("Eind ]"), self.edit_set_out, tr("Eind van de selectie op de afspeelkop (O)")),
+                ("cut", tr("✂  Selectie eruit"), self.edit_cut_selection, tr("Haal de selectie uit de video (Delete)")),
+                ("keep", tr("Alleen selectie houden"), self.edit_keep_selection,
+                 tr("Haal alles vóór en na de selectie weg (trimmen)")),
+                ("undo", tr("↶ Ongedaan"), self.edit_undo, tr("Laatste knip ongedaan maken (Ctrl+Z)")),
+                ("redo", tr("↷ Opnieuw"), self.edit_redo, tr("Opnieuw uitvoeren (Ctrl+Shift+Z)")),
+                ("clear", tr("Alles herstellen"), self.edit_clear, tr("Alle knippen weghalen: de volledige video"))):
+            b = QPushButton(txt)
+            b.setToolTip(tip)
+            if key in ("undo", "redo", "clear"):
+                b.setProperty("variant", "ghost")
+            b.clicked.connect(lambda _=False, fn=fn: fn())
+            self.edit_buttons[key] = b
+            tools.addWidget(b)
+        tools.addStretch()
+        cv.addLayout(tools)
+        cv.addWidget(label(tr("Klik in de tijdlijn om de afspeelkop te zetten, sleep om een stuk te selecteren "
+                              "(Shift+klik verlengt de selectie). Scroll = zoomen, Shift+scroll = verschuiven, "
+                              "dubbelklik = alles tonen. Rood gearceerd = wordt weggeknipt."), "Faint", wrap=True))
+        v.addWidget(card)
+
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        card, cv = self._card(tr("Lange stiltes wegknippen"))
+        cv.addWidget(label(tr("Knipt pauzes zonder spraak automatisch weg (jump cuts). Gebruikt de spraakdetectie "
+                              "van de analyse."), "Dim", wrap=True))
+        form = QGridLayout()
+        self.spn_pause = QDoubleSpinBox()
+        self.spn_pause.setRange(0.3, 10.0)
+        self.spn_pause.setSingleStep(0.1)
+        self.spn_pause.setValue(1.0)
+        self.spn_pause.setSuffix(" s")
+        self.spn_pad = QDoubleSpinBox()
+        self.spn_pad.setRange(0.05, 2.0)
+        self.spn_pad.setSingleStep(0.05)
+        self.spn_pad.setValue(0.25)
+        self.spn_pad.setSuffix(" s")
+        form.addWidget(label(tr("Pauzes langer dan"), "Dim"), 0, 0)
+        form.addWidget(self.spn_pause, 0, 1)
+        form.addWidget(label(tr("Ruimte rond spraak laten"), "Dim"), 1, 0)
+        form.addWidget(self.spn_pad, 1, 1)
+        cv.addLayout(form)
+        b = QPushButton(tr("Stiltes wegknippen"))
+        b.setProperty("variant", "primary")
+        b.clicked.connect(self.edit_remove_pauses)
+        self.edit_buttons["pauses"] = b
+        cv.addWidget(b)
+        row.addWidget(card, 1)
+        card, cv = self._card(tr("Weggeknipt"))
+        self.cut_list = QListWidget()
+        self.cut_list.setMaximumHeight(130)
+        self.cut_list.itemDoubleClicked.connect(lambda it: self.video_seek(it.data(Qt.ItemDataRole.UserRole)[0]))
+        cv.addWidget(self.cut_list)
+        b = QPushButton(tr("Geselecteerde knip terugzetten"))
+        b.setProperty("variant", "ghost")
+        b.clicked.connect(self.edit_restore_selected)
+        self.edit_buttons["restore"] = b
+        cv.addWidget(b)
+        row.addWidget(card, 1)
+        v.addLayout(row)
+        return page
 
     def _build_inspector(self):
         frame = QFrame()
@@ -589,6 +868,14 @@ class MainWindow(QMainWindow):
         m.add(self._row(tr("Neuraal model"), self._combo("rnn_model", models)))
         m.add(self._slider("rnn_mix", tr("Neuraal mix"), 0, 1, 0.05, 2, "",
                            tip=tr("1.00 = volledig gefilterd, lager mengt het origineel terug (natuurlijker).")))
+        m.add(self._slider("fft_smoothing", tr("Gladheid"), 0, 30, 1, 0, "",
+                           tip=tr("Strijkt de spectrale filtering glad. Hoger = minder 'muzikale' ruis "
+                                  "(tjirpende restjes), te hoog = iets doffer. 6–12 is meestal goed.")))
+        m.add(self._check("noise_print", tr("Ruisprofiel leren uit een pauze in de opname"),
+                          tip=tr("De spectrale ruisonderdrukking luistert eerst naar een stuk zonder spraak en weet "
+                                 "dan precies welke ruis weg moet. Meestal veel effectiever dan raden.")))
+        self.lbl_noise_print = label("", "Faint", wrap=True)
+        m.add(self.lbl_noise_print)
         m.add(divider())
         m.add(self._check("gate_enabled", tr("Expander tussen zinnen (ruis in stiltes dempen)")))
         m.add(self._slider("gate_threshold_db", tr("Drempel"), -80, -20, 0.5, 1, "dB"))
@@ -639,16 +926,28 @@ class MainWindow(QMainWindow):
                            tip=tr("Bij telefoonkwaliteit (8 kHz) rond 2500 Hz: maakt boventonen boven 4 kHz aan.")))
         v.addWidget(m)
 
-        m = self._module(8, tr("Eindluidheid"), tr("EBU R128-normalisatie in twee passes"), "loudness_enabled")
-        presets = QHBoxLayout()
-        for txt, val in self._lufs_items():
-            b = QPushButton(txt)
-            b.setProperty("variant", "ghost")
-            b.clicked.connect(lambda _, x=val: self.set_loudness(x))
-            presets.addWidget(b)
-        w = QWidget()
-        w.setLayout(presets)
-        m.add(w)
+        m = self._module(8, tr("Mastering"), tr("Laatste afwerking: klankkleur, meerbands-compressie en warmte"),
+                         "master_enabled")
+        m.add(self._slider("master_tilt_db", tr("Klankkleur"), -6, 6, 0.5, 1, "dB",
+                           tip=tr("Kantelt het hele spectrum rond 1 kHz: negatief = warmer (meer laag), "
+                                  "positief = helderder (meer hoog).")))
+        m.add(self._slider("master_multiband", tr("Meerbands"), 0, 100, 1, 0, "%",
+                           tip=tr("Comprimeert laag (< 250 Hz), midden en hoog (> 4 kHz) apart, zodat de klank "
+                                  "gelijkmatiger en 'af' klinkt zonder te pompen.")))
+        m.add(self._slider("master_warmth", tr("Warmte"), 0, 100, 1, 0, "%",
+                           tip=tr("Zachte verzadiging zoals bij analoge apparatuur: voller geluid. Met mate gebruiken.")))
+        v.addWidget(m)
+
+        m = self._module(9, tr("Eindluidheid"), tr("EBU R128-normalisatie in twee passes"), "loudness_enabled")
+        self.cmb_platform = QComboBox()
+        for name in LOUDNESS_TARGETS:
+            lufs, tp = LOUDNESS_TARGETS[name]
+            self.cmb_platform.addItem(f"{tr(name)}  ({lufs:g} LUFS, {tp:g} dBTP)", name)
+        self.cmb_platform.addItem(tr("Eigen waarde"), "custom")
+        self.cmb_platform.setToolTip(tr("Elk platform speelt op een vaste luidheid af: zo klinkt je video daar niet "
+                                        "zachter of harder dan de rest."))
+        self.cmb_platform.activated.connect(lambda _: self.set_loudness(self.cmb_platform.currentData()))
+        m.add(self._row(tr("Platform"), self.cmb_platform))
         m.add(self._slider("target_lufs", tr("Doelluidheid"), -30, -9, 0.5, 1, "LUFS"))
         m.add(self._slider("true_peak_db", tr("True peak max"), -6, 0, 0.1, 1, "dBTP"))
         v.addWidget(m)
@@ -667,8 +966,8 @@ class MainWindow(QMainWindow):
                 ("speechnorm", tr("Spraaknormalisatie (agressief)"))]
 
     @staticmethod
-    def _lufs_items():
-        return [(tr("Online −14"), -14.0), (tr("Spraak −16"), -16.0), (tr("Omroep −23"), -23.0)]
+    def _platform_items():
+        return [(name, tr(name)) for name in LOUDNESS_TARGETS]
 
     # --- Export
     def _tab_export(self):
@@ -688,6 +987,17 @@ class MainWindow(QMainWindow):
         cv.addLayout(row)
         cv.addWidget(label(tr("Het videobeeld wordt ongewijzigd gekopieerd (geen kwaliteitsverlies, razendsnel). "
                               "Alleen het geluid wordt opnieuw opgebouwd."), "Faint", wrap=True))
+        v.addWidget(card)
+
+        card, cv = self._card(tr("Video-uitvoer"))
+        self.lbl_export_cuts = label(tr("Niets weggeknipt: het beeld wordt ongewijzigd gekopieerd."), "Dim", wrap=True)
+        cv.addWidget(self.lbl_export_cuts)
+        cv.addWidget(self._row(tr("Codec"), self._combo("video_codec", [("h264", tr("H.264 (werkt overal)")),
+                                                                         ("hevc", tr("H.265 / HEVC (kleiner bestand)"))])))
+        cv.addWidget(self._row(tr("Kwaliteit"), self._combo("video_quality", [(17, tr("Zeer hoog (groot bestand)")),
+                                                                               (20, tr("Hoog (aanbevolen)")),
+                                                                               (23, tr("Normaal")),
+                                                                               (26, tr("Compact"))])))
         v.addWidget(card)
 
         card, cv = self._card(tr("Audio-uitvoer"))
@@ -951,9 +1261,10 @@ class MainWindow(QMainWindow):
         self._radio_menu(m, tr("Ruisonderdrukking"), "path", "denoise_mode", self._denoise_items())
         self._radio_menu(m, tr("Leveler"), "path", "leveler_mode", self._leveler_items())
         self._radio_menu(m, tr("Eindluidheid"), "fn", self.set_loudness,
-                         [(v, t) for t, v in self._lufs_items()] + [(None, tr("Uit"))])
+                         self._platform_items() + [(None, tr("Uit"))])
         m.addSeparator()
         for path, text in (("mono", tr("Mono")), ("highpass_enabled", tr("Laagafsnijding")),
+                           ("noise_print", tr("Ruisprofiel leren")), ("master_enabled", tr("Mastering")),
                            ("hum_enabled", tr("Netbrom verwijderen")), ("eq_enabled", tr("Equalizer")),
                            ("limiter_enabled", tr("Piekbegrenzer")), ("comp_enabled", tr("Compressor")),
                            ("gate_enabled", tr("Expander tussen zinnen")), ("deesser_enabled", tr("De-esser")),
@@ -970,6 +1281,7 @@ class MainWindow(QMainWindow):
             a[0].setShortcut(QKeySequence("A" if a[3] == 0 else "B"))
         m.addSeparator()
         self._check_act(m, tr("Volume-gematcht A/B"), "widget", self.chk_match)
+        self._check_act(m, tr("Ruis-monitor (hoor wat er verwijderd wordt)"), "widget", self.chk_monitor)
         self._check_act(m, tr("Live preview"), "widget", self.chk_live)
         self._radio_menu(m, tr("Previewlengte"), "combo", self.cmb_len, [(s, f"{s} s") for s in (10, 15, 30, 60)])
         self._act(m, tr("Preview opnieuw renderen"), self.render_preview, "F5")
@@ -984,7 +1296,30 @@ class MainWindow(QMainWindow):
         self._radio_menu(m, tr("Bitrate (AAC)"), "path", "audio_bitrate_k", self._bitrate_items())
         self._radio_menu(m, tr("Samplefrequentie"), "path", "sample_rate", self._rate_items())
 
+        m = mb.addMenu(tr("&Knippen"))
+        self.edit_actions = []
+        for text, fn, key, sc in ((tr("Begin van selectie"), self.edit_set_in, "in", "I"),
+                                  (tr("Eind van selectie"), self.edit_set_out, "out", "O"),
+                                  (tr("Selectie eruit knippen"), self.edit_cut_selection, "cut", "Delete"),
+                                  (tr("Alleen selectie houden"), self.edit_keep_selection, "keep", None),
+                                  (tr("Lange stiltes wegknippen"), self.edit_remove_pauses, "pauses", None),
+                                  (None, None, None, None),
+                                  (tr("Ongedaan maken"), self.edit_undo, "undo", "Ctrl+Z"),
+                                  (tr("Opnieuw"), self.edit_redo, "redo", "Ctrl+Shift+Z"),
+                                  (tr("Alle knippen weghalen"), self.edit_clear, "clear", None),
+                                  (None, None, None, None),
+                                  (tr("Eén beeld terug"), lambda: self.video_step(-1), "step", "Left"),
+                                  (tr("Eén beeld vooruit"), lambda: self.video_step(1), "step", "Right"),
+                                  (tr("Naar het begin"), lambda: self.video_seek(0.0), "step", "Home")):
+            if text is None:
+                m.addSeparator()
+                continue
+            self.edit_actions.append((self._act(m, text, fn, sc), key))
+
         m = mb.addMenu(tr("Bee&ld"))
+        self._act(m, tr("Geluid"), lambda: self.set_stage_page(0), "F2")
+        self._act(m, tr("Video bewerken"), lambda: self.set_stage_page(1), "F3")
+        m.addSeparator()
         for i, name in enumerate((tr("Diagnose"), tr("Keten"), tr("Export"), tr("Batch"), tr("Log"))):
             self._act(m, name, lambda i=i: self.tabs.setCurrentIndex(i), f"Ctrl+{i + 1}")
         m.addSeparator()
@@ -1017,9 +1352,7 @@ class MainWindow(QMainWindow):
                 a.setChecked(target.currentData() == value)
             elif kind == "radio_fn":
                 if target == self.set_loudness:
-                    s = self.settings
-                    a.setChecked((not s.loudness_enabled) if value is None
-                                 else s.loudness_enabled and abs(s.target_lufs - value) < 0.05)
+                    a.setChecked(self._current_platform() == value)
                 elif target == self.set_ab:
                     a.setChecked(self.player.active == value)
                 elif target == self.change_language:
@@ -1071,6 +1404,8 @@ class MainWindow(QMainWindow):
             "batch": [self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in range(self.table.rowCount())],
             "preset": self.cmb_preset.currentData(),
             "stage": self.lbl_preview.text(),
+            "page": self.stage_stack.currentIndex(),
+            "view": (self.spectrum.view_lo, self.spectrum.view_hi),
         }
         old = self.takeCentralWidget()
         old.deleteLater()
@@ -1093,6 +1428,11 @@ class MainWindow(QMainWindow):
             self._show_tune_report()
         if self.last_metrics:
             self._on_preview_metrics(*self.last_metrics)
+        self.spectrum.set_view(*keep["view"])
+        if self.thumb_pixmap is not None:
+            self.timeline.set_thumbs(self.thumb_pixmap)
+        self._apply_cuts()
+        self.set_stage_page(keep["page"])
         self.lbl_stage.setText(tr("Taal gewijzigd"))
 
     # ---------------------------------------------------------- settings <-> controls
@@ -1125,6 +1465,21 @@ class MainWindow(QMainWindow):
                     widget.set_active(bool(val))
         finally:
             self.applying = False
+        if hasattr(self, "cmb_platform"):
+            self.cmb_platform.blockSignals(True)
+            self.cmb_platform.setCurrentIndex(max(self.cmb_platform.findData(self._current_platform() or "custom"), 0))
+            self.cmb_platform.blockSignals(False)
+        if hasattr(self, "lbl_noise_print"):
+            s = self.settings
+            if s.noise_sample_len >= 0.3:
+                txt = tr("Pauze gebruikt: {a} – {b} ({d} s).").format(
+                    a=fmt_time_ms(s.noise_sample_start), b=fmt_time_ms(s.noise_sample_start + s.noise_sample_len),
+                    d=f"{s.noise_sample_len:.1f}")
+                if not engine.noise_print_active(s):
+                    txt += " " + tr("Werkt alleen met spectrale ruisonderdrukking (FFT of neuraal + spectraal).")
+            else:
+                txt = tr("Geen geschikte pauze gevonden: de ruis wordt geschat in plaats van gemeten.")
+            self.lbl_noise_print.setText(txt)
         self._sync_menu()
 
     def on_settings_changed(self, source):
@@ -1136,14 +1491,25 @@ class MainWindow(QMainWindow):
         if source != "graph":
             self.schedule_preview()
 
-    def set_loudness(self, value):
-        if value is None:
+    def set_loudness(self, platform):
+        """platform: a LOUDNESS_TARGETS key, "custom" (keep the values) or None (loudness off)."""
+        if platform is None:
             self.settings.loudness_enabled = False
         else:
             self.settings.loudness_enabled = True
-            self.settings.target_lufs = float(value)
+            if platform in LOUDNESS_TARGETS:
+                self.settings.target_lufs, self.settings.true_peak_db = LOUDNESS_TARGETS[platform]
         self._refresh_controls()
         self.on_settings_changed("ui")
+
+    def _current_platform(self):
+        s = self.settings
+        if not s.loudness_enabled:
+            return None
+        for name, (lufs, tp) in LOUDNESS_TARGETS.items():
+            if abs(s.target_lufs - lufs) < 0.05 and abs(s.true_peak_db - tp) < 0.05:
+                return name
+        return "custom"
 
     def copy_chain(self):
         QApplication.clipboard().setText(engine.chain_string(self.settings))
@@ -1262,6 +1628,16 @@ class MainWindow(QMainWindow):
         self.out_edit.setText(engine.default_output_path(path))
         self._show_file_info(info)
         self.analysis = self.recommended = self.tune_report = self.last_metrics = None
+        self.cuts, self.cut_undo, self.cut_redo = [], [], []
+        self.thumb_pixmap = None
+        self.timeline.set_media(0, None, [])
+        self.timeline.set_thumbs(None)
+        self.video.pause()
+        if info["has_video"]:
+            self.video.load(path)
+        self._apply_cuts()
+        if self.stage_stack.currentIndex() == 1:
+            self._ensure_thumbs()
         self._clear_layout(self.tune_box)
         self.wave.clear()
         self.wave.placeholder = tr("Analyseren…")
@@ -1407,6 +1783,9 @@ class MainWindow(QMainWindow):
         a = self.analysis
         dur = min(a.info.get("duration") or a.analysed_seconds, a.analysed_seconds)
         self.wave.set_data(a.env_peak, dur, a.speech_segments)
+        self.timeline.set_media(self._duration() or dur, a.env_peak, a.speech_segments)
+        self.timeline.set_cuts(self.cuts)
+        self._apply_cuts()
         plen = preview_len or min(float(self.cmb_len.currentData()), max(dur, 1.0))
         self.wave.set_preview(preview_start, plen)
         self.spectrum.set_analysis(a)
@@ -1490,7 +1869,10 @@ class MainWindow(QMainWindow):
         self.lbl_export.setText("")
         self.btn_open_folder.setVisible(False)
         self.log(tr("Export → {out}").format(out=out))
-        w = ExportWorker(self.input_path, out, self.settings.copy(), TranscribeSettings(**self.ts.__dict__))
+        w = ExportWorker(self.input_path, out, self.settings.copy(), TranscribeSettings(**self.ts.__dict__),
+                         cuts=list(self.cuts))
+        if self.cuts:
+            self.log(tr("Export met {n} knip(pen): het beeld wordt opnieuw gecodeerd.").format(n=len(self.cuts)))
         self.export_worker = w
         w.progress.connect(lambda f: self._progress(f))
         w.stage.connect(lambda s: self._progress(text=tr("Exporteren: {stage}…").format(stage=tr(s))))
@@ -1562,7 +1944,8 @@ class MainWindow(QMainWindow):
         self.lbl_preview.setText(tr("preview renderen…"))
         self.preview_stale = False
         w = PreviewWorker(self.input_path, self.wave.preview_start, self.wave.preview_len,
-                          self.settings.copy(), self.chk_match.isChecked(), outdir)
+                          self.settings.copy(), self.chk_match.isChecked(), outdir,
+                          monitor=self.chk_monitor.isChecked())
         self.preview_worker = w
         w.rendered.connect(self._on_preview_rendered)
         w.metrics.connect(self._on_preview_metrics)
@@ -1602,8 +1985,19 @@ class MainWindow(QMainWindow):
         self.tile_spread.set_values(before["spread"], after["spread"])
         qb, qa = before.get("dnsmos"), after.get("dnsmos")
         self.tile_q.set_values(qb["ovrl"] if qb else None, qa["ovrl"] if qa else None)
+        self.spectrum.set_measured(after.get("analysis"))
+
+    def _on_monitor_toggled(self, on):
+        self.btn_b.setText("B  " + (tr("Verwijderd") if on else tr("Verbeterd")))
+        if on:
+            self.set_ab(1)
+        self.schedule_preview(0)
+        self._sync_menu()
 
     def toggle_play(self):
+        if self.stage_stack.currentIndex() == 1:
+            self.video_toggle()
+            return
         if not self.player.available or not self.input_path or not self.analysis:
             return
         if self.preview_stale or not self.player.loaded:
@@ -1740,6 +2134,180 @@ class MainWindow(QMainWindow):
         self.log(msg)
         QApplication.alert(self)
 
+    # ---------------------------------------------------------- video editor
+
+    def set_stage_page(self, i):
+        self.stage_stack.setCurrentIndex(i)
+        (self.btn_view_sound if i == 0 else self.btn_view_video).setChecked(True)
+        if i == 1:
+            self.player.stop()
+            self._ensure_thumbs()
+        else:
+            self.video.pause()
+        self._update_edit_buttons()
+        self._sync_menu()
+
+    def _duration(self):
+        return (self.file_info or {}).get("duration") or 0.0
+
+    def _ensure_thumbs(self):
+        if not self.input_path or not (self.file_info or {}).get("has_video"):
+            return
+        if self.thumb_pixmap is not None or (self.thumb_worker and self.thumb_worker.isRunning()):
+            return
+        out = os.path.join(self.tmp, f"thumbs_{abs(hash(self.input_path))}.png")
+        self.thumb_worker = ThumbWorker(self.input_path, self._duration(), out)
+        self.thumb_worker.done.connect(self._on_thumbs)
+        self.thumb_worker.start()
+
+    def _on_thumbs(self, path, for_input):
+        if for_input != self.input_path or not path:
+            return
+        from PyQt6.QtGui import QPixmap
+        self.thumb_pixmap = QPixmap(path)
+        self.timeline.set_thumbs(self.thumb_pixmap)
+
+    def video_toggle(self):
+        if not self.input_path:
+            return
+        pos = self.video.position_s()
+        cut = self._cut_at(pos)
+        if cut and not self.video.is_playing():
+            self.video.seek(cut[1])
+        self.video.toggle()
+
+    def video_seek(self, t):
+        self.video.seek(min(max(t, 0.0), self._duration()))
+
+    def video_step(self, frames):
+        fps = (self.file_info or {}).get("fps") or 30.0
+        self.video.pause()
+        self.video_seek(self.video.position_s() + frames / fps)
+
+    def _cut_at(self, t):
+        return next(((a, b) for a, b in self.cuts if a <= t < b - 0.02), None)
+
+    def _on_video_position(self, t):
+        cut = self._cut_at(t)
+        if cut and self.video.is_playing():
+            if cut[1] >= self._duration() - 0.05:
+                self.video.pause()
+            else:
+                self.video.seek(cut[1])
+            return
+        self.timeline.set_playhead(t)
+        self.lbl_vtime.setText(f"{fmt_time_ms(t)} / {fmt_time_ms(self._duration())}")
+
+    def _selection(self):
+        return self.timeline.sel if self.timeline.sel and abs(self.timeline.sel[1] - self.timeline.sel[0]) > 0.02 else None
+
+    def edit_set_in(self):
+        t = self.timeline.playhead
+        end = max(self.timeline.sel) if self.timeline.sel else self._duration()
+        self.timeline.set_selection((t, max(end, t + 0.05)))
+        self._update_edit_buttons()
+
+    def edit_set_out(self):
+        t = self.timeline.playhead
+        start = min(self.timeline.sel) if self.timeline.sel else 0.0
+        self.timeline.set_selection((min(start, t - 0.05), t))
+        self._update_edit_buttons()
+
+    def _set_cuts(self, cuts, record=True):
+        new = engine.normalize_cuts(cuts, self._duration())
+        if record and new != self.cuts:
+            self.cut_undo.append(list(self.cuts))
+            self.cut_redo.clear()
+        self.cuts = new
+        self._apply_cuts()
+
+    def _apply_cuts(self):
+        dur = self._duration()
+        self.timeline.set_cuts(self.cuts)
+        self.cut_list.clear()
+        from PyQt6.QtWidgets import QListWidgetItem
+        for a, b in self.cuts:
+            it = QListWidgetItem(f"{fmt_time_ms(a)} – {fmt_time_ms(b)}   ({b - a:.2f} s)")
+            it.setData(Qt.ItemDataRole.UserRole, (a, b))
+            self.cut_list.addItem(it)
+        removed = sum(b - a for a, b in self.cuts)
+        if self.cuts:
+            self.lbl_out_dur.setText(tr("Resultaat {d} (−{r} s)").format(d=fmt_time_ms(dur - removed), r=f"{removed:.1f}"))
+            self.lbl_export_cuts.setText(tr("{n} stuk(ken) weggeknipt ({r} s): het beeld wordt opnieuw gecodeerd met "
+                                            "de instellingen hieronder.").format(n=len(self.cuts), r=f"{removed:.1f}"))
+        else:
+            self.lbl_out_dur.setText(tr("Volledige video {d}").format(d=fmt_time_ms(dur)) if dur else "")
+            self.lbl_export_cuts.setText(tr("Niets weggeknipt: het beeld wordt ongewijzigd gekopieerd."))
+        self._update_edit_buttons()
+
+    def _update_edit_buttons(self):
+        if not hasattr(self, "edit_buttons"):
+            return
+        has = self.input_path is not None and self._duration() > 0
+        sel = self._selection() is not None
+        states = {"in": has, "out": has, "cut": has and sel, "keep": has and sel, "undo": bool(self.cut_undo),
+                  "redo": bool(self.cut_redo), "clear": bool(self.cuts),
+                  "pauses": has and self.analysis is not None, "restore": bool(self.cuts)}
+        for k, b in self.edit_buttons.items():
+            b.setEnabled(states.get(k, has))
+        editor = self.stage_stack.currentIndex() == 1
+        for a, key in getattr(self, "edit_actions", []):
+            a.setEnabled(editor and states.get(key, has))
+
+    def edit_cut_selection(self):
+        sel = self._selection()
+        if sel:
+            self._set_cuts(self.cuts + [sel])
+            self.timeline.set_selection(None)
+            self.video_seek(sel[0])
+
+    def edit_keep_selection(self):
+        sel = self._selection()
+        if sel:
+            self._set_cuts(self.cuts + [(0.0, sel[0]), (sel[1], self._duration())])
+            self.timeline.set_selection(None)
+            self.video_seek(sel[0])
+
+    def edit_remove_pauses(self):
+        if not self.analysis:
+            return
+        min_pause, pad = self.spn_pause.value(), self.spn_pad.value()
+        dur = min(self._duration(), self.analysis.analysed_seconds) or self._duration()
+        edges = [0.0] + [t for seg in self.analysis.speech_segments for t in seg] + [dur]
+        new = []
+        for i in range(0, len(edges) - 1, 2):
+            a = edges[i] + (pad if i > 0 else 0.0)
+            b = edges[i + 1] - (pad if i + 1 < len(edges) - 1 else 0.0)
+            if b - a >= max(min_pause - 2 * pad, 0.05) and edges[i + 1] - edges[i] >= min_pause:
+                new.append((a, b))
+        if not new:
+            self.lbl_stage.setText(tr("Geen pauzes langer dan {s} s gevonden").format(s=f"{min_pause:g}"))
+            return
+        self._set_cuts(self.cuts + new)
+        self.lbl_stage.setText(tr("{n} pauzes weggeknipt, samen {d} s").format(
+            n=len(new), d=f"{sum(b - a for a, b in new):.1f}"))
+
+    def edit_restore_selected(self):
+        it = self.cut_list.currentItem()
+        if it:
+            a, b = it.data(Qt.ItemDataRole.UserRole)
+            self._set_cuts([c for c in self.cuts if c != (a, b)])
+
+    def edit_undo(self):
+        if self.cut_undo:
+            self.cut_redo.append(list(self.cuts))
+            self.cuts = self.cut_undo.pop()
+            self._apply_cuts()
+
+    def edit_redo(self):
+        if self.cut_redo:
+            self.cut_undo.append(list(self.cuts))
+            self.cuts = self.cut_redo.pop()
+            self._apply_cuts()
+
+    def edit_clear(self):
+        self._set_cuts([])
+
     # ---------------------------------------------------------- help
 
     def show_shortcuts(self):
@@ -1784,7 +2352,8 @@ class MainWindow(QMainWindow):
                 w.cancel()
                 w.wait(15000)
         self.player.stop()
-        for w in list(self.workers) + [self.preview_worker]:
+        self.video.pause()
+        for w in list(self.workers) + [self.preview_worker, self.thumb_worker]:
             if w is not None and w.isRunning():
                 if hasattr(w, "cancel"):
                     w.cancel()

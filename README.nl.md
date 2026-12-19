@@ -29,6 +29,12 @@ telefoons, vergaderingen en interviews.
   waarden voor en na voor luidheid, signaal/ruis, medeklinkertekort, volumeverschil en DNSMOS-kwaliteit.
 - **Beeld zonder verlies.** De videostream wordt gekopieerd en nooit opnieuw gecodeerd. Alleen het geluid wordt opnieuw opgebouwd.
 - **Batchverwerking.** Verwerk een hele map, elk bestand met een eigen analyse.
+- **Video bewerken.** Knip stukken weg, houd alleen een selectie over of laat lange stiltes automatisch
+  wegknippen, op een tijdlijn met miniaturen en de golfvorm. Zonder knippen wordt het beeld ongewijzigd gekopieerd.
+- **Mastering en luidheid per platform.** Klankkleur, meerbands-compressie en warmte; luidheidsdoelen voor
+  YouTube, podcasts, tv en streaming.
+- **Ruisprofiel.** De ruisonderdrukking leert de achtergrond uit een pauze in je opname, en met de
+  ruis-monitor hoor je precies wat er wordt weggehaald.
 - **Transcriptie.** Whisper (faster-whisper) maakt een tekstbestand en SRT-ondertitels.
 - **Nederlandse en Engelse interface**, live te wisselen via *Beeld → Taal / Language*.
 

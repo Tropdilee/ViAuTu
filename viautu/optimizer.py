@@ -7,7 +7,8 @@ import numpy as np
 
 from . import quality
 from .i18n import tr
-from .engine import MODELS_DIR, NO_WINDOW, Cancelled, chain_string, rnn_models_available
+from .engine import (MODELS_DIR, NO_WINDOW, Cancelled, chain_inputs, chain_string, noise_print_active,
+                     rnn_models_available)
 
 
 @dataclass
@@ -29,13 +30,18 @@ class TuneReport:
 PREROLL = 2.0   # let adaptive filters (leveler, noise tracker) settle first
 
 
-def _render(input_path, start, duration, chain, cancelled):
+def _render(input_path, start, duration, settings, cancelled):
+    """Renders an excerpt through the full chain (noise print and delay compensation included),
+    or untouched when settings is None."""
     if cancelled():
         raise Cancelled()
     pre = min(PREROLL, start)
-    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{start - pre:.3f}", "-t", f"{duration + pre:.3f}",
-           "-i", str(input_path), "-map", "0:a:0", "-vn", "-af", f"{chain},aresample=16000",
-           "-ac", "1", "-f", "f32le", "-"]
+    if settings is None:
+        args = ["-ss", f"{start - pre:.3f}", "-t", f"{duration + pre:.3f}", "-i", str(input_path),
+                "-map", "0:a:0", "-vn", "-af", "aresample=16000"]
+    else:
+        args = chain_inputs(input_path, settings, start - pre, duration + pre, extra="aresample=16000")
+    cmd = ["ffmpeg", "-nostdin", "-v", "error"] + args + ["-ac", "1", "-f", "f32le", "-"]
     res = subprocess.run(cmd, capture_output=True, cwd=str(MODELS_DIR), **NO_WINDOW)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.decode(errors="replace").strip()[-400:])
@@ -62,9 +68,9 @@ def fine_tune(input_path, analysis, base, progress=None, log=None, cancelled=lam
     done = [0]
 
     def evaluate(s):
-        key = chain_string(s)
+        key = f"{chain_string(s)}|noiseprint={noise_print_active(s)}"
         if key not in cache:
-            cache[key] = robust_score(_render(input_path, start, duration, key, cancelled))
+            cache[key] = robust_score(_render(input_path, start, duration, s, cancelled))
             report.evaluations += 1
             done[0] += 1
             if progress:
@@ -74,7 +80,7 @@ def fine_tune(input_path, analysis, base, progress=None, log=None, cancelled=lam
     def better(new, old):
         return new["ovrl"] > old["ovrl"] + 0.03 and new["sig"] > old["sig"] - 0.1
 
-    report.original = robust_score(_render(input_path, start, duration, "anull", cancelled))
+    report.original = robust_score(_render(input_path, start, duration, None, cancelled))
     best = base.copy()
     best_score = evaluate(best)
     report.start = best_score
@@ -107,8 +113,7 @@ def fine_tune(input_path, analysis, base, progress=None, log=None, cancelled=lam
     dn.append(("spectraal sterk", set_dn("fft", fft_reduction_db=14.0)))
     if "std" in rnn_models_available():
         dn.append(("neuraal 85%", set_dn("rnn", rnn_model="std", rnn_mix=0.85)))
-        if (analysis.snr_db or 40) < 20:
-            dn.append(("neuraal + spectraal", set_dn("rnn+fft", rnn_model="std", rnn_mix=1.0, fft_reduction_db=8.0)))
+        dn.append(("neuraal + spectraal", set_dn("rnn+fft", rnn_model="std", rnn_mix=0.85, fft_reduction_db=10.0)))
     try_variants("Ruisonderdrukking", dn)
 
     # 2. Presence (intelligibility)

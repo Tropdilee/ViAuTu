@@ -66,10 +66,11 @@ class PreviewWorker(QThread):
     metrics = pyqtSignal(object, object)            # before, after (dicts)
     failed = pyqtSignal(str)
 
-    def __init__(self, path, start, duration, settings, match, outdir, with_metrics=True):
+    def __init__(self, path, start, duration, settings, match, outdir, with_metrics=True, monitor=False):
         super().__init__()
         self.path, self.start_t, self.duration = path, start, duration
-        self.settings, self.match, self.outdir, self.with_metrics = settings, match, outdir, with_metrics
+        self.settings, self.match, self.outdir = settings, match, outdir
+        self.with_metrics, self.monitor = with_metrics and not monitor, monitor
         self.runner = FFmpegRunner()
 
     def cancel(self):
@@ -96,7 +97,7 @@ class PreviewWorker(QThread):
         try:
             os.makedirs(self.outdir, exist_ok=True)
             src, proc = engine.render_preview(self.runner, self.path, self.start_t, self.duration,
-                                              self.settings, self.outdir, self.match)
+                                              self.settings, self.outdir, self.match, monitor=self.monitor)
             self.rendered.emit(src, proc)
             if self.with_metrics:
                 raw = os.path.join(self.outdir, "a_raw.wav")
@@ -110,6 +111,22 @@ class PreviewWorker(QThread):
             self.failed.emit(_err(e))
 
 
+class ThumbWorker(QThread):
+    done = pyqtSignal(str, str)                     # png path ("" on failure), input it belongs to
+
+    def __init__(self, path, duration, out_png):
+        super().__init__()
+        self.path, self.duration, self.out_png = path, duration, out_png
+
+    def run(self):
+        try:
+            res = engine.thumbnail_strip(self.path, self.duration, self.out_png, count=40, height=72)
+        except Exception:
+            traceback.print_exc()
+            res = None
+        self.done.emit(res or "", self.path)
+
+
 class ExportWorker(QThread):
     progress = pyqtSignal(float)
     stage = pyqtSignal(str)
@@ -117,9 +134,9 @@ class ExportWorker(QThread):
     done = pyqtSignal(str, list)
     failed = pyqtSignal(str)
 
-    def __init__(self, path, output, settings, ts):
+    def __init__(self, path, output, settings, ts, cuts=None):
         super().__init__()
-        self.path, self.output, self.settings, self.ts = path, output, settings, ts
+        self.path, self.output, self.settings, self.ts, self.cuts = path, output, settings, ts, cuts
         self.runner = FFmpegRunner(log=self.log.emit)
 
     def cancel(self):
@@ -128,7 +145,8 @@ class ExportWorker(QThread):
     def run(self):
         try:
             out, transcripts = engine.process_video(self.runner, self.path, self.output, self.settings, self.ts,
-                                                    progress=self.progress.emit, stage=self.stage.emit)
+                                                    progress=self.progress.emit, stage=self.stage.emit,
+                                                    cuts=self.cuts)
             self.done.emit(out, transcripts)
         except Cancelled:
             self.failed.emit(tr("Geannuleerd."))

@@ -645,12 +645,52 @@ class WaveformView(QWidget):
 
 BAND_LIMITS = [(40, 600), (120, 1500), (700, 8000), (2000, 16000)]
 
+# Layers of the spectrum view: key -> (colour, line style, label, explanation). Labels and explanations
+# are Dutch source texts, translated with tr() where they are shown.
+SPECTRUM_LAYERS = {
+    "source": (T.ACCENT, "solid", "Spraak (bron)",
+               "Gemiddeld frequentiespectrum van de spraakdelen in het origineel (pauzes niet meegeteld). "
+               "Linker as, in dB t.o.v. de hoogste piek."),
+    "processed": (T.ACCENT2, "solid", "Na bewerking (voorspeld)",
+                  "Het bronspectrum plus de EQ- en filtercurve: zo verandert de klankkleur. Compressie en "
+                  "ruisonderdrukking zitten hier niet in."),
+    "measured": ("#f472b6", "dot", "Na bewerking (gemeten)",
+                 "Echt gemeten op het bewerkte previewfragment, inclusief alle stappen van de keten. "
+                 "Verschijnt nadat de preview is gerenderd."),
+    "eq": ("#ffffff", "solid", "EQ-curve",
+           "Totale versterking of demping per frequentie van laagafsnijding, hoogafsnijding en de vier "
+           "EQ-banden. Rechter as, in dB (0 = onveranderd)."),
+    "bands": ("#94a3b8", "solid", "Banden apart",
+              "De curve van elke EQ-band afzonderlijk, in de kleur van zijn knooppunt."),
+    "reference": (T.TEXT_DIM, "dash", "Referentie spraak",
+                  "Standaard spraakspectrum (ANSI S3.5) op hetzelfde niveau gezet. Waar de bron eronder zakt "
+                  "(vaak 1-4 kHz, de medeklinkers) klinkt spraak dof."),
+    "noise": (T.TEXT_FAINT, "solid", "Ruis",
+              "Spectrum van de achtergrond in de pauzes. Waar ruis dicht bij de spraak komt, helpt een "
+              "EQ-boost niet: die versterkt de ruis net zo hard."),
+    "outband": (T.WARN, "dash", "Geen signaal",
+                "Gearceerd gebied boven de bandbreedte van de bron: daar zit niets om te versterken."),
+}
+DEFAULT_LAYERS = {"source": True, "processed": True, "measured": True, "eq": True, "bands": False,
+                  "reference": True, "noise": True, "outband": True}
+
+_TICKS_MAJOR = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]
+_TICKS_MINOR = [30, 40, 60, 80, 150, 300, 400, 600, 800, 1500, 3000, 4000, 6000, 8000, 15000]
+
+
+def _fmt_freq(f):
+    if f >= 1000:
+        v = f / 1000
+        return f"{v:.0f} kHz" if v >= 10 or abs(v - round(v)) < 0.05 else f"{v:.1f} kHz"
+    return f"{f:.0f} Hz"
+
 
 class SpectrumEqView(QWidget):
-    """Speech spectrum with an interactive EQ curve (draggable nodes)."""
+    """Speech spectrum with an interactive EQ curve (draggable nodes), switchable layers and zoom."""
 
     edited = pyqtSignal()
     editFinished = pyqtSignal()
+    viewChanged = pyqtSignal(float, float)
 
     def __init__(self):
         super().__init__()
@@ -660,16 +700,22 @@ class SpectrumEqView(QWidget):
         self.freqs = None
         self.speech_db = None
         self.noise_db = None
+        self.measured = None             # (freqs, db) of the processed preview
         self.bandwidth = None
         self.fmax = 20000.0
+        self.view_lo, self.view_hi = 20.0, 20000.0
+        self.layers = dict(DEFAULT_LAYERS)
         self.hover = None
         self.drag = None
+        self.pan_from = None
+        self.cursor_x = None
         self.eq_range = 18.0
-        self._grid = np.logspace(np.log10(20), np.log10(20000), 360)
 
+    # --- data and view
     def set_settings(self, s):
         self.settings = s
         self.fmax = min(20000.0, s.sample_rate / 2 * 0.98)
+        self.view_hi = min(self.view_hi, self.fmax)
         self.update()
 
     def set_analysis(self, a):
@@ -679,21 +725,62 @@ class SpectrumEqView(QWidget):
         else:
             self.freqs, self.speech_db, self.noise_db = a.spec_freqs, a.speech_psd_db, a.noise_psd_db
             self.bandwidth = a.bandwidth_hz
+        self.measured = None
         self.update()
 
-    # coordinates
+    def set_measured(self, a):
+        self.measured = (a.spec_freqs, a.speech_psd_db) if a is not None and a.speech_psd_db is not None else None
+        self.update()
+
+    def set_layer(self, key, on):
+        self.layers[key] = bool(on)
+        self.update()
+
+    def set_eq_range(self, db):
+        self.eq_range = float(db)
+        self.update()
+
+    def set_view(self, lo, hi):
+        lo = max(20.0, min(lo, self.fmax / 1.5))
+        hi = min(self.fmax, max(hi, lo * 1.5))
+        self.view_lo, self.view_hi = lo, hi
+        self.viewChanged.emit(lo, hi)
+        self.update()
+
+    def reset_view(self):
+        self.set_view(20.0, self.fmax)
+
+    def zoom(self, factor, center=None):
+        """factor < 1 zooms in. center: frequency that stays in place (default: the middle)."""
+        llo, lhi = math.log10(self.view_lo), math.log10(self.view_hi)
+        c = math.log10(center) if center else (llo + lhi) / 2
+        new_lo, new_hi = c - (c - llo) * factor, c + (lhi - c) * factor
+        width = new_hi - new_lo
+        if width < math.log10(1.5):                       # at most ~1.5x frequency range in view
+            return
+        lo, hi = 10 ** new_lo, 10 ** new_hi
+        if lo < 20:
+            hi, lo = hi * 20 / lo, 20.0
+        if hi > self.fmax:
+            lo, hi = lo * self.fmax / hi, self.fmax
+        self.set_view(lo, hi)
+
+    def zoomed(self):
+        return self.view_lo > 21 or self.view_hi < self.fmax * 0.99
+
+    # --- coordinates
     def _plot(self):
-        return QRectF(self.rect()).adjusted(44, 30, -46, -24)
+        return QRectF(self.rect()).adjusted(44, 14, -46, -24)
 
     def _fx(self, f):
         pr = self._plot()
-        t = (math.log10(max(f, 20)) - math.log10(20)) / (math.log10(self.fmax) - math.log10(20))
+        t = (math.log10(max(f, 1)) - math.log10(self.view_lo)) / (math.log10(self.view_hi) - math.log10(self.view_lo))
         return pr.left() + t * pr.width()
 
     def _xf(self, x):
         pr = self._plot()
         t = (x - pr.left()) / pr.width()
-        return 10 ** (math.log10(20) + t * (math.log10(self.fmax) - math.log10(20)))
+        return 10 ** (math.log10(self.view_lo) + t * (math.log10(self.view_hi) - math.log10(self.view_lo)))
 
     def _gy(self, g):
         pr = self._plot()
@@ -707,6 +794,9 @@ class SpectrumEqView(QWidget):
         pr = self._plot()
         return pr.top() + (-db) / 72.0 * pr.height()
 
+    def _grid_freqs(self, n=420):
+        return np.logspace(math.log10(self.view_lo), math.log10(self.view_hi), n)
+
     def _nodes(self):
         s = self.settings
         if s is None:
@@ -718,12 +808,14 @@ class SpectrumEqView(QWidget):
             nodes.append(("hp", s.highpass_hz, hp_resp, T.HP_COLOR, True))
         for i, b in enumerate(s.eq_bands):
             nodes.append((i, b.freq, b.gain, T.BAND_COLORS[i], b.enabled and s.eq_enabled))
-        return nodes
+        return [n for n in nodes if self.view_lo <= n[1] <= self.view_hi]
 
     def _node_pos(self, n):
         return QPointF(self._fx(n[1]), self._gy(max(min(n[2], self.eq_range), -self.eq_range)))
 
     def _hit(self, pos):
+        if not self.layers.get("eq", True):
+            return None
         best, bd = None, 14.0
         for n in self._nodes():
             d = math.hypot(self._node_pos(n).x() - pos.x(), self._node_pos(n).y() - pos.y())
@@ -731,7 +823,11 @@ class SpectrumEqView(QWidget):
                 best, bd = n[0], d
         return best
 
-    # painting
+    def _spectrum_offset(self, freqs, db):
+        sel = (freqs > 80) & (freqs <= self.fmax)
+        return -6 - np.nanmax(db[sel]) if np.any(sel) else 0.0
+
+    # --- painting
     def _curve_path(self, freqs, values, ymap):
         path = QPainterPath()
         first = True
@@ -757,6 +853,35 @@ class SpectrumEqView(QWidget):
         path.closeSubpath()
         return path
 
+    def _draw_grid(self, p, pr):
+        used = []
+        for f in _TICKS_MAJOR + _TICKS_MINOR:
+            if not (self.view_lo * 0.999 <= f <= self.view_hi * 1.001):
+                continue
+            x = self._fx(f)
+            if any(abs(x - u) < 44 for u in used):
+                continue
+            used.append(x)
+            p.setPen(QPen(T.qc(T.BORDER if f in _TICKS_MAJOR else T.BG3), 1))
+            p.drawLine(QPointF(x, pr.top()), QPointF(x, pr.bottom()))
+            p.setPen(T.qc(T.TEXT_FAINT))
+            txt = (f"{f / 1000:g}k" if f >= 1000 else str(f))
+            p.drawText(QRectF(x - 22, pr.bottom() + 5, 44, 14), Qt.AlignmentFlag.AlignCenter, txt)
+        step = 6 if self.eq_range <= 12 else 12 if self.eq_range <= 18 else 12
+        g = -int(self.eq_range // step) * step
+        while g <= self.eq_range:
+            y = self._gy(g)
+            p.setPen(QPen(T.qc(T.BORDER_HI if g == 0 else T.BORDER), 1))
+            p.drawLine(QPointF(pr.left(), y), QPointF(pr.right(), y))
+            p.setPen(T.qc(T.TEXT_FAINT))
+            p.drawText(QRectF(pr.right() + 6, y - 7, 40, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       f"{g:+d}" if g else "0 dB")
+            g += step
+        for db in (-12, -24, -36, -48, -60):
+            y = self._sy(db)
+            p.drawText(QRectF(0, y - 7, pr.left() - 6, 14), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       f"{db}")
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -764,109 +889,106 @@ class SpectrumEqView(QWidget):
         small = QFont(self.font())
         small.setPointSizeF(7.5)
         p.setFont(small)
-
-        # grid
-        for f in (20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000):
-            if f > self.fmax * 1.001:
-                continue
-            x = self._fx(f)
-            p.setPen(QPen(T.qc(T.BORDER), 1))
-            p.drawLine(QPointF(x, pr.top()), QPointF(x, pr.bottom()))
-            p.setPen(T.qc(T.TEXT_FAINT))
-            txt = f"{f // 1000}k" if f >= 1000 else str(f)
-            p.drawText(QRectF(x - 20, pr.bottom() + 5, 40, 14), Qt.AlignmentFlag.AlignCenter, txt)
-        for g in (-12, -6, 0, 6, 12):
-            y = self._gy(g)
-            p.setPen(QPen(T.qc(T.BORDER_HI if g == 0 else T.BORDER), 1))
-            p.drawLine(QPointF(pr.left(), y), QPointF(pr.right(), y))
-            p.setPen(T.qc(T.TEXT_FAINT))
-            p.drawText(QRectF(pr.right() + 6, y - 7, 40, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                       f"{g:+d}" if g else "0 dB")
-        for db in (-12, -24, -36, -48, -60):
-            y = self._sy(db)
-            p.drawText(QRectF(0, y - 7, pr.left() - 6, 14), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                       f"{db}")
-
+        self._draw_grid(p, pr)
+        L = self.layers
         s = self.settings
-        # region without signal in the source
-        if self.bandwidth and self.bandwidth < self.fmax * 0.9:
-            x = self._fx(self.bandwidth)
+
+        if L["outband"] and self.bandwidth and self.bandwidth < self.fmax * 0.9 and self.bandwidth < self.view_hi:
+            x = max(self._fx(self.bandwidth), pr.left())
             area = QRectF(x, pr.top(), pr.right() - x, pr.height())
             p.fillRect(area, T.qc(T.BG0, 150))
             p.fillRect(area, QBrush(T.qc(T.BORDER_HI, 90), Qt.BrushStyle.BDiagPattern))
             p.setPen(QPen(T.qc(T.WARN, 140), 1, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(x, pr.top()), QPointF(x, pr.bottom()))
             p.setPen(T.qc(T.WARN, 200))
-            p.drawText(QRectF(x + 8, pr.top() + 6, area.width() - 12, 30), int(Qt.AlignmentFlag.AlignLeft.value | Qt.TextFlag.TextWordWrap.value),
+            p.drawText(QRectF(x + 8, pr.top() + 6, max(area.width() - 12, 60), 30),
+                       int(Qt.AlignmentFlag.AlignLeft.value | Qt.TextFlag.TextWordWrap.value),
                        tr("geen signaal in bron boven {k} kHz").format(k=f"{self.bandwidth / 1000:.1f}"))
 
         p.save()
         p.setClipRect(pr.adjusted(-1, -1, 1, 1))
+        sp = None
         if self.speech_db is not None:
             freqs = self.freqs
-            sel = freqs <= self.fmax
-            offset = -6 - np.nanmax(self.speech_db[(freqs > 80) & sel])
+            offset = self._spectrum_offset(freqs, self.speech_db)
             sp = self.speech_db + offset
-            if self.noise_db is not None:
-                nz = self.noise_db + offset
-                line = self._curve_path(freqs, nz, self._sy)
+            if L["noise"] and self.noise_db is not None:
+                line = self._curve_path(freqs, self.noise_db + offset, self._sy)
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(T.qc(T.TEXT_FAINT, 40))
                 p.drawPath(self._fill_path(line, pr.bottom()))
                 p.setPen(QPen(T.qc(T.TEXT_FAINT, 140), 1))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(line)
-            # reference speech spectrum
-            ref = speech_reference_db(freqs)
-            core = (freqs > 250) & (freqs < 2500)
-            if np.any(core):
-                ref = ref + np.nanmean(sp[core]) - np.mean(ref[core])
-                rsel = (freqs >= 100) & (freqs <= 8000)
-                p.setPen(QPen(T.qc(T.TEXT_DIM, 150), 1.2, Qt.PenStyle.DashLine))
-                p.drawPath(self._curve_path(freqs[rsel], ref[rsel], self._sy))
-            line = self._curve_path(freqs, sp, self._sy)
-            g = QLinearGradient(QPointF(0, pr.top()), QPointF(0, pr.bottom()))
-            g.setColorAt(0, T.qc(T.ACCENT, 80))
-            g.setColorAt(1, T.qc(T.ACCENT, 0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(g))
-            p.drawPath(self._fill_path(line, pr.bottom()))
-            p.setPen(QPen(T.qc(T.ACCENT, 170), 1.3))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(line)
-            if s is not None:
-                after = sp + chain_response_db(s, freqs, s.sample_rate)
-                path = self._curve_path(freqs, after, self._sy)
+            if L["reference"]:
+                ref = speech_reference_db(freqs)
+                core = (freqs > 250) & (freqs < 2500)
+                if np.any(core):
+                    ref = ref + np.nanmean(sp[core]) - np.mean(ref[core])
+                    rsel = (freqs >= 100) & (freqs <= 8000)
+                    p.setPen(QPen(T.qc(T.TEXT_DIM, 150), 1.2, Qt.PenStyle.DashLine))
+                    p.drawPath(self._curve_path(freqs[rsel], ref[rsel], self._sy))
+            if L["source"]:
+                line = self._curve_path(freqs, sp, self._sy)
+                g = QLinearGradient(QPointF(0, pr.top()), QPointF(0, pr.bottom()))
+                g.setColorAt(0, T.qc(T.ACCENT, 80))
+                g.setColorAt(1, T.qc(T.ACCENT, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(g))
+                p.drawPath(self._fill_path(line, pr.bottom()))
+                p.setPen(QPen(T.qc(T.ACCENT, 170), 1.3))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPath(line)
+            if L["processed"] and s is not None:
+                path = self._curve_path(freqs, sp + chain_response_db(s, freqs, s.sample_rate), self._sy)
                 p.setPen(QPen(T.qc(T.ACCENT2, 50), 6))
                 p.drawPath(path)
                 p.setPen(QPen(T.qc(T.ACCENT2, 235), 1.8))
                 p.drawPath(path)
+        if L["measured"] and self.measured is not None:
+            mf, mdb = self.measured
+            path = self._curve_path(mf, mdb + self._spectrum_offset(mf, mdb), self._sy)
+            p.setPen(QPen(T.qc(SPECTRUM_LAYERS["measured"][0], 220), 1.6, Qt.PenStyle.DotLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(path)
 
-        if s is not None:
-            grid = self._grid[self._grid <= self.fmax]
-            resp = np.clip(chain_response_db(s, grid, s.sample_rate), -self.eq_range * 1.2, self.eq_range * 1.2)
-            line = self._curve_path(grid, resp, self._gy)
-            fill = QPainterPath(line)
-            fill.lineTo(self._fx(grid[-1]), self._gy(0))
-            fill.lineTo(self._fx(grid[0]), self._gy(0))
-            fill.closeSubpath()
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(T.qc("#ffffff", 16))
-            p.drawPath(fill)
-            # single band while hovering/dragging
-            active = self.drag if self.drag is not None else self.hover
-            if isinstance(active, int):
-                b = s.eq_bands[active]
-                br = response_db(b.kind, b.freq, s.sample_rate, grid, b.gain, b.q)
-                p.setPen(QPen(T.qc(T.BAND_COLORS[active], 150), 1.2))
-                p.drawPath(self._curve_path(grid, br, self._gy))
-            p.setPen(QPen(T.qc("#ffffff", 40), 5))
-            p.drawPath(line)
-            p.setPen(QPen(T.qc("#ffffff", 230), 1.8))
-            p.drawPath(line)
+        if s is not None and (L["eq"] or L["bands"]):
+            grid = self._grid_freqs()
+            if L["bands"]:
+                for i, b in enumerate(s.eq_bands):
+                    if b.enabled and s.eq_enabled and abs(b.gain) >= 0.05:
+                        br = response_db(b.kind, b.freq, s.sample_rate, grid, b.gain, b.q)
+                        p.setPen(QPen(T.qc(T.BAND_COLORS[i], 170), 1.3))
+                        p.drawPath(self._curve_path(grid, br, self._gy))
+            if L["eq"]:
+                resp = np.clip(chain_response_db(s, grid, s.sample_rate), -self.eq_range * 1.2, self.eq_range * 1.2)
+                line = self._curve_path(grid, resp, self._gy)
+                fill = QPainterPath(line)
+                fill.lineTo(self._fx(grid[-1]), self._gy(0))
+                fill.lineTo(self._fx(grid[0]), self._gy(0))
+                fill.closeSubpath()
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(T.qc("#ffffff", 16))
+                p.drawPath(fill)
+                active = self.drag if self.drag is not None else self.hover
+                if isinstance(active, int) and not L["bands"]:
+                    b = s.eq_bands[active]
+                    br = response_db(b.kind, b.freq, s.sample_rate, grid, b.gain, b.q)
+                    p.setPen(QPen(T.qc(T.BAND_COLORS[active], 150), 1.2))
+                    p.drawPath(self._curve_path(grid, br, self._gy))
+                p.setPen(QPen(T.qc("#ffffff", 40), 5))
+                p.drawPath(line)
+                p.setPen(QPen(T.qc("#ffffff", 230), 1.8))
+                p.drawPath(line)
+
+        # readout at the cursor
+        if self.cursor_x is not None and self.hover is None and self.drag is None and pr.left() <= self.cursor_x <= pr.right():
+            x = self.cursor_x
+            p.setPen(QPen(T.qc(T.TEXT_DIM, 110), 1, Qt.PenStyle.DotLine))
+            p.drawLine(QPointF(x, pr.top()), QPointF(x, pr.bottom()))
         p.restore()
 
-        if s is not None:
+        if s is not None and L["eq"]:
             for n in self._nodes():
                 key, f, g, col, on = n
                 pt = self._node_pos(n)
@@ -891,25 +1013,38 @@ class SpectrumEqView(QWidget):
             info = self.drag if self.drag is not None else self.hover
             if info is not None:
                 self._draw_tooltip(p, info)
+        if self.cursor_x is not None and self.hover is None and self.drag is None:
+            self._draw_readout(p, pr, sp)
+        if self.zoomed():
+            p.setFont(small)
+            p.setPen(T.qc(T.ACCENT))
+            p.drawText(QRectF(pr.left() + 6, pr.top() + 4, 300, 14), Qt.AlignmentFlag.AlignLeft,
+                       tr("ingezoomd: {lo} – {hi} · dubbelklik = alles").format(
+                           lo=_fmt_freq(self.view_lo), hi=_fmt_freq(self.view_hi)))
 
-        # legend
-        p.setFont(small)
-        x = pr.left()
-        items = [(T.ACCENT, tr("Spraak (bron)"), Qt.PenStyle.SolidLine),
-                 (T.ACCENT2, tr("Na bewerking"), Qt.PenStyle.SolidLine),
-                 ("#ffffff", tr("EQ-curve"), Qt.PenStyle.SolidLine),
-                 (T.TEXT_DIM, tr("Referentie spraak"), Qt.PenStyle.DashLine)]
-        if self.noise_db is not None:
-            items.append((T.TEXT_FAINT, tr("Ruis"), Qt.PenStyle.SolidLine))
-        for col, txt, style in items:
-            p.setPen(QPen(T.qc(col), 2, style))
-            p.drawLine(QPointF(x, 12), QPointF(x + 16, 12))
-            p.setPen(T.qc(T.TEXT_DIM))
-            p.drawText(QRectF(x + 21, 5, 140, 14), Qt.AlignmentFlag.AlignVCenter, txt)
-            x += 32 + p.fontMetrics().horizontalAdvance(txt)
-        p.setPen(T.qc(T.TEXT_FAINT))
-        p.drawText(QRectF(pr.right() - 330, 5, 330 + 40, 14), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                   tr("sleep knooppunten · scroll = Q · dubbelklik = 0 dB · rechtsklik = aan/uit"))
+    def _draw_readout(self, p, pr, sp):
+        x = self.cursor_x
+        if not (pr.left() <= x <= pr.right()):
+            return
+        f = self._xf(x)
+        parts = [_fmt_freq(f)]
+        s = self.settings
+        if s is not None:
+            parts.append(tr("EQ {g} dB").format(g=f"{chain_response_db(s, [f], s.sample_rate)[0]:+.1f}"))
+        if sp is not None:
+            v = float(np.interp(math.log10(f), np.log10(self.freqs), sp))
+            parts.append(tr("spraak {v} dB").format(v=f"{v:.0f}"))
+        txt = "  ·  ".join(parts)
+        font = QFont(self.font())
+        font.setPointSizeF(8)
+        p.setFont(font)
+        w = p.fontMetrics().horizontalAdvance(txt) + 16
+        r = QRectF(min(max(x + 10, pr.left()), pr.right() - w), pr.bottom() - 26, w, 20)
+        p.setPen(QPen(T.qc(T.BORDER_HI), 1))
+        p.setBrush(T.qc(T.BG3, 235))
+        p.drawRoundedRect(r, 6, 6)
+        p.setPen(T.qc(T.TEXT))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
 
     def _draw_tooltip(self, p, key):
         s = self.settings
@@ -919,8 +1054,7 @@ class SpectrumEqView(QWidget):
             col = T.HP_COLOR
         else:
             b = s.eq_bands[key]
-            fq = f"{b.freq / 1000:.2f} kHz" if b.freq >= 1000 else f"{b.freq:.0f} Hz"
-            txt = f"{tr(b.name)}  {fq}  {b.gain:+.1f} dB  Q {b.q:.2f}"
+            txt = f"{tr(b.name)}  {_fmt_freq(b.freq)}  {b.gain:+.1f} dB  Q {b.q:.2f}"
             pt = QPointF(self._fx(b.freq), self._gy(max(min(b.gain, self.eq_range), -self.eq_range)))
             col = T.BAND_COLORS[key]
         f = QFont(self.font())
@@ -942,10 +1076,11 @@ class SpectrumEqView(QWidget):
         p.setPen(T.qc(T.TEXT))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, txt)
 
-    # interaction
+    # --- interaction
     def mouseMoveEvent(self, e):
         pos = e.position()
         s = self.settings
+        self.cursor_x = pos.x()
         if self.drag is not None and s is not None:
             f = self._xf(pos.x())
             if self.drag == "hp":
@@ -960,15 +1095,27 @@ class SpectrumEqView(QWidget):
             self.edited.emit()
             self.update()
             return
+        if self.pan_from is not None:
+            x0, lo, hi = self.pan_from
+            pr = self._plot()
+            shift = (pos.x() - x0) / pr.width() * (math.log10(hi) - math.log10(lo))
+            new_lo, new_hi = 10 ** (math.log10(lo) - shift), 10 ** (math.log10(hi) - shift)
+            if new_lo >= 20 and new_hi <= self.fmax:
+                self.set_view(new_lo, new_hi)
+            return
         h = self._hit(pos)
         if h != self.hover:
             self.hover = h
-            self.setCursor(Qt.CursorShape.SizeAllCursor if h is not None else Qt.CursorShape.ArrowCursor)
-            self.update()
+        self.setCursor(Qt.CursorShape.SizeAllCursor if h is not None else
+                       (Qt.CursorShape.OpenHandCursor if self.zoomed() else Qt.CursorShape.CrossCursor))
+        self.update()
 
     def mousePressEvent(self, e):
         h = self._hit(e.position())
         if h is None or self.settings is None:
+            if e.button() == Qt.MouseButton.LeftButton and self.zoomed():
+                self.pan_from = (e.position().x(), self.view_lo, self.view_hi)
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
             return
         if e.button() == Qt.MouseButton.LeftButton:
             self.drag = h
@@ -983,6 +1130,7 @@ class SpectrumEqView(QWidget):
             self.update()
 
     def mouseReleaseEvent(self, e):
+        self.pan_from = None
         if self.drag is not None:
             self.drag = None
             self.editFinished.emit()
@@ -995,21 +1143,273 @@ class SpectrumEqView(QWidget):
             self.edited.emit()
             self.editFinished.emit()
             self.update()
+        elif h is None:
+            self.reset_view()
 
     def wheelEvent(self, e):
+        steps = e.angleDelta().y() / 120
         h = self._hit(e.position())
         if isinstance(h, int) and self.settings is not None:
             b = self.settings.eq_bands[h]
-            steps = e.angleDelta().y() / 120
             b.q = round(min(max(b.q * (1.12 ** steps), 0.3), 6.0), 2)
             self.edited.emit()
             self.editFinished.emit()
-            self.update()
-            e.accept()
-        else:
-            e.ignore()
+        elif steps:
+            self.zoom(0.8 ** steps, self._xf(e.position().x()))
+        self.update()
+        e.accept()
 
     def leaveEvent(self, e):
+        self.cursor_x = None
         if self.drag is None:
             self.hover = None
+        self.update()
+
+
+class LegendToggle(QAbstractButton):
+    """Legend entry that doubles as an on/off switch for its layer: line sample + label."""
+
+    def __init__(self, colour, style, text, tip):
+        super().__init__()
+        self.setCheckable(True)
+        self.setChecked(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.colour, self.style, self.label = colour, style, text
+        self.setToolTip(tip)
+        self.toggled.connect(lambda _: self.update())
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self.label) + 46, 26)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        on = self.isChecked()
+        p.setPen(QPen(T.qc(T.BORDER_HI if on else T.BORDER), 1))
+        p.setBrush(T.qc(T.BG3 if on else T.BG1))
+        p.drawRoundedRect(r, 12, 12)
+        styles = {"solid": Qt.PenStyle.SolidLine, "dash": Qt.PenStyle.DashLine, "dot": Qt.PenStyle.DotLine}
+        p.setPen(QPen(T.qc(self.colour, 255 if on else 70), 2.2, styles[self.style]))
+        y = r.center().y()
+        p.drawLine(QPointF(r.left() + 10, y), QPointF(r.left() + 26, y))
+        p.setPen(T.qc(T.TEXT if on else T.TEXT_FAINT))
+        f = QFont(self.font())
+        f.setStrikeOut(not on)
+        p.setFont(f)
+        p.drawText(r.adjusted(32, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.label)
+
+
+# ------------------------------------------------------------------ video timeline
+
+class TimelineView(QWidget):
+    """Video editing timeline: thumbnails, waveform, speech, removed ranges, selection and playhead."""
+
+    seek = pyqtSignal(float)
+    selectionChanged = pyqtSignal(float, float)
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(178)
+        self.setMouseTracking(True)
+        self.duration = 0.0
+        self.env = None
+        self.segments = []
+        self.cuts = []
+        self.thumbs = None              # QPixmap strip covering the whole video
+        self.playhead = 0.0
+        self.sel = None                 # (start, end) or None
+        self.view = (0.0, 0.0)
+        self._press = None
+        self.hover_t = None
+
+    def set_media(self, duration, env, segments):
+        self.duration = max(duration, 0.01)
+        self.env, self.segments = env, segments or []
+        self.view = (0.0, self.duration)
+        self.update()
+
+    def set_thumbs(self, pixmap):
+        self.thumbs = pixmap
+        self.update()
+
+    def set_cuts(self, cuts):
+        self.cuts = list(cuts)
+        self.update()
+
+    def set_playhead(self, t):
+        self.playhead = t
+        self.update()
+
+    def set_selection(self, sel):
+        self.sel = sel
+        self.update()
+
+    def zoom(self, factor, center=None):
+        a, b = self.view
+        c = center if center is not None else (a + b) / 2
+        width = min(max((b - a) * factor, 1.0), self.duration)
+        a = min(max(c - (c - a) * width / (b - a), 0.0), self.duration - width)
+        self.view = (a, a + width)
+        self.update()
+
+    def reset_zoom(self):
+        self.view = (0.0, self.duration)
+        self.update()
+
+    def _area(self):
+        return QRectF(self.rect()).adjusted(8, 18, -8, -20)
+
+    def _x(self, t):
+        r = self._area()
+        a, b = self.view
+        return r.left() + (t - a) / max(b - a, 1e-6) * r.width()
+
+    def _t(self, x):
+        r = self._area()
+        a, b = self.view
+        return min(max(a + (x - r.left()) / r.width() * (b - a), 0.0), self.duration)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self._area()
+        if not self.duration or self.env is None:
+            p.setPen(QPen(T.qc(T.BORDER_HI), 1.2, Qt.PenStyle.DashLine))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(6, 6, -6, -6), 12, 12)
+            p.setPen(T.qc(T.TEXT_DIM))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, tr("Open een video om te knippen"))
+            return
+        thumb_h = r.height() * 0.52
+        tr_rect = QRectF(r.left(), r.top(), r.width(), thumb_h)
+        wv_rect = QRectF(r.left(), r.top() + thumb_h + 6, r.width(), r.height() - thumb_h - 6)
+        p.save()
+        p.setClipRect(r)
+        # thumbnails: the strip covers 0..duration, drawn for the visible part
+        p.fillRect(tr_rect, T.qc(T.BG0))
+        if self.thumbs is not None and not self.thumbs.isNull():
+            a, b = self.view
+            sx = a / self.duration * self.thumbs.width()
+            sw = (b - a) / self.duration * self.thumbs.width()
+            p.drawPixmap(tr_rect, self.thumbs, QRectF(sx, 0, sw, self.thumbs.height()))
+        # waveform
+        p.fillRect(wv_rect, T.qc(T.BG1))
+        for s0, e0 in self.segments:
+            x0, x1 = self._x(s0), self._x(e0)
+            p.fillRect(QRectF(x0, wv_rect.top(), max(x1 - x0, 1), wv_rect.height()), T.qc(T.ACCENT, 18))
+        env = self.env
+        if len(env):
+            ref = float(np.percentile(env, 99.5)) or 1e-6
+            w = int(wv_rect.width())
+            mid, half = wv_rect.center().y(), wv_rect.height() / 2 * 0.9
+            p.setPen(QPen(T.qc(T.ACCENT, 190), 1))
+            for i in range(w):
+                t0, t1 = self._t(wv_rect.left() + i), self._t(wv_rect.left() + i + 1)
+                i0, i1 = int(t0 / 0.01), max(int(t1 / 0.01), int(t0 / 0.01) + 1)
+                if i0 >= len(env):
+                    break
+                amp = min(float(np.max(env[i0:i1])) / ref, 1.0) ** 0.8 * half
+                x = wv_rect.left() + i
+                p.drawLine(QPointF(x, mid - amp), QPointF(x, mid + amp))
+        # removed ranges
+        for a, b in self.cuts:
+            x0, x1 = self._x(a), self._x(b)
+            box = QRectF(x0, r.top(), max(x1 - x0, 1), r.height())
+            p.fillRect(box, T.qc(T.BG0, 190))
+            p.fillRect(box, QBrush(T.qc(T.BAD, 120), Qt.BrushStyle.BDiagPattern))
+            p.setPen(QPen(T.qc(T.BAD, 200), 1.2))
+            p.drawLine(QPointF(x0, r.top()), QPointF(x0, r.bottom()))
+            p.drawLine(QPointF(x1, r.top()), QPointF(x1, r.bottom()))
+        # selection
+        if self.sel:
+            x0, x1 = self._x(min(self.sel)), self._x(max(self.sel))
+            p.setPen(QPen(T.qc(T.INFO), 1.5))
+            p.setBrush(T.qc(T.INFO, 40))
+            p.drawRect(QRectF(x0, r.top(), max(x1 - x0, 1), r.height()))
+        p.restore()
+        # time axis
+        f = QFont(self.font())
+        f.setPointSizeF(7.5)
+        p.setFont(f)
+        p.setPen(T.qc(T.TEXT_FAINT))
+        a, b = self.view
+        span = b - a
+        step = next((s for s in (0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if s / span * r.width() > 70), 1200)
+        t = math.ceil(a / step) * step
+        while t <= b + 1e-6:
+            x = self._x(t)
+            label = f"{int(t // 60)}:{t % 60:04.1f}" if step < 1 else f"{int(t // 60)}:{int(t % 60):02d}"
+            p.drawText(QRectF(x - 30, r.bottom() + 4, 60, 14), Qt.AlignmentFlag.AlignCenter, label)
+            t += step
+        if self.sel:
+            p.setPen(T.qc(T.INFO))
+            d = abs(self.sel[1] - self.sel[0])
+            p.drawText(QRectF(r.left(), 1, r.width(), 15), Qt.AlignmentFlag.AlignLeft,
+                       tr("selectie {a} – {b} ({d} s)").format(a=_fmt_time(min(self.sel)), b=_fmt_time(max(self.sel)),
+                                                               d=f"{d:.2f}"))
+        if span < self.duration * 0.99:
+            p.setPen(T.qc(T.ACCENT))
+            p.drawText(QRectF(r.left(), 1, r.width(), 15), Qt.AlignmentFlag.AlignRight,
+                       tr("ingezoomd · dubbelklik = alles"))
+        # playhead
+        x = self._x(self.playhead)
+        if r.left() - 1 <= x <= r.right() + 1:
+            p.setPen(QPen(T.qc("#ffffff", 60), 6))
+            p.drawLine(QPointF(x, r.top() - 4), QPointF(x, r.bottom() + 4))
+            p.setPen(QPen(T.qc("#ffffff"), 1.6))
+            p.drawLine(QPointF(x, r.top() - 4), QPointF(x, r.bottom() + 4))
+            p.setBrush(T.qc("#ffffff"))
+            p.drawPolygon(QPolygonF([QPointF(x - 5, r.top() - 10), QPointF(x + 5, r.top() - 10), QPointF(x, r.top() - 3)]))
+
+    def mousePressEvent(self, e):
+        if not self.duration or e.button() != Qt.MouseButton.LeftButton:
+            return
+        t = self._t(e.position().x())
+        self._press = (t, e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if self._press[1] and self.sel:
+            self.sel = (min(self.sel), t) if abs(t - min(self.sel)) > abs(t - max(self.sel)) else (max(self.sel), t)
+        else:
+            self.sel = None
+            self.playhead = t
+            self.seek.emit(t)
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        self.hover_t = self._t(e.position().x())
+        if self._press is not None and (e.buttons() & Qt.MouseButton.LeftButton):
+            t0 = self._press[0] if not self._press[1] or not self.sel else self.sel[0]
+            t = self.hover_t
+            if abs(self._x(t) - self._x(t0)) > 3:
+                self.sel = (t0, t)
+        if self.duration:
+            self.setToolTip(_fmt_time(self.hover_t))
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self._press is not None and self.sel:
+            a, b = min(self.sel), max(self.sel)
+            self.sel = (a, b)
+            self.selectionChanged.emit(a, b)
+        self._press = None
+        self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        self.reset_zoom()
+
+    def wheelEvent(self, e):
+        steps = e.angleDelta().y() / 120
+        if not self.duration or not steps:
+            return
+        if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            a, b = self.view
+            shift = -(b - a) * 0.15 * steps
+            shift = min(max(shift, -a), self.duration - b)
+            self.view = (a + shift, b + shift)
             self.update()
+        else:
+            self.zoom(0.8 ** steps, self._t(e.position().x()))
+        e.accept()
+
+
+def _fmt_time(t):
+    return f"{int(t // 60)}:{t % 60:05.2f}"

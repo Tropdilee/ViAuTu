@@ -25,11 +25,12 @@ def literal_keys():
 
 
 def dynamic_keys():
-    from viautu import app, engine, settings
-    keys = set(settings.PRESETS) | {b.name for b in settings.default_bands()}
+    from viautu import app, engine, settings, widgets
+    keys = set(settings.PRESETS) | {b.name for b in settings.default_bands()} | set(settings.LOUDNESS_TARGETS)
+    keys |= {t for _, _, t, _ in widgets.SPECTRUM_LAYERS.values()} | {d for _, _, _, d in widgets.SPECTRUM_LAYERS.values()}
     keys |= {t for _, t in app.WHISPER_MODELS} | set(app.LANGUAGE_NAMES.values()) | set(engine.RNN_MODELS.values())
     keys |= {"Silero (neuraal)", "energie", "Audioketen toepassen", "Luidheid meten", "Video samenstellen",
-             "Transcriberen", "aanbevolen"}
+             "Transcriberen", "Knippen", "aanbevolen"}
     src = (PKG / "optimizer.py").read_text(encoding="utf-8")
     keys |= set(re.findall(r'try_variants\("([^"]+)"', src))
     keys |= set(re.findall(r'\("([a-z][^"]*?)", (?:set_dn|lambda)', src))
