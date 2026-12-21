@@ -152,10 +152,10 @@ class AboutDialog(QDialog):
         tabs.addTab(_browser(features), tr("Functies"))
         rows = "".join(f"<tr><td><b>{n}</b></td><td>&nbsp;&nbsp;{w}</td><td>&nbsp;&nbsp;{lic}</td></tr>"
                        for n, w, lic in credits())
-        tabs.addTab(_browser(f"<p>{tr('ViAuTu Studio is gebouwd op deze vrije software:')}</p>"
-                             f"<table cellspacing='4'>{rows}</table>"
-                             f"<p>{tr('ViAuTu Studio zelf valt onder de GPL-3.0-or-later: je mag het gebruiken, '
-                                      'delen en aanpassen, zolang aanpassingen ook vrij blijven.')}</p>"),
+        intro = tr("ViAuTu Studio is gebouwd op deze vrije software:")
+        licence = tr("ViAuTu Studio zelf valt onder de GPL-3.0-or-later: je mag het gebruiken, delen en aanpassen, "
+                     "zolang aanpassingen ook vrij blijven.")
+        tabs.addTab(_browser(f"<p>{intro}</p><table cellspacing='4'>{rows}</table><p>{licence}</p>"),
                     tr("Met dank aan"))
         sysrows = "".join(f"<tr><td><b>{k}</b></td><td>&nbsp;&nbsp;{val}</td></tr>" for k, val in system_rows())
         tabs.addTab(_browser(f"<table cellspacing='4'>{sysrows}</table>"), tr("Systeem"))
