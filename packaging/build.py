@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Builds the ViAuTu Studio installers for the platform it runs on.
 
-  Linux:   dist/viautu-studio_<version>_amd64.deb      (Debian, Ubuntu, Kali, Mint; uses the system FFmpeg)
-           dist/ViAuTu-Studio-<version>-x86_64.AppImage (any distribution; FFmpeg included)
+  Linux:   dist/viautu-studio_<version>_<amd64|arm64>.deb (Debian, Ubuntu, Kali, Raspberry Pi OS; system FFmpeg)
+           dist/ViAuTu-Studio-<version>-<x86_64|aarch64>.AppImage (any distribution; FFmpeg included)
   Windows: dist/ViAuTu-Studio-<version>-Windows-x64-Setup.exe (Inno Setup 6; FFmpeg included)
   macOS:   dist/ViAuTu-Studio-<version>-macOS-<arch>.dmg       (FFmpeg included)
 
@@ -35,7 +35,10 @@ BUILD = ROOT / "packaging" / "build"
 DIST = ROOT / "dist"
 PYI_DIST = DIST / "pyinstaller"
 ICONS = ROOT / "packaging" / "icons"
-APPIMAGETOOL = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+ARM = platform.machine().lower() in ("aarch64", "arm64")
+DEB_ARCH = "arm64" if ARM else "amd64"
+APPIMAGE_ARCH = "aarch64" if ARM else "x86_64"
+APPIMAGETOOL = f"https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-{APPIMAGE_ARCH}.AppImage"
 ICON_SIZES = (16, 32, 48, 64, 128, 256, 512)
 
 
@@ -95,7 +98,7 @@ def install_tree(src, dst):
 # ---------------------------------------------------------------- Linux
 
 def build_deb(app_dir):
-    root = BUILD / "deb" / f"viautu-studio_{VERSION}_amd64"
+    root = BUILD / "deb" / f"viautu-studio_{VERSION}_{DEB_ARCH}"
     clean(root)
     install_tree(app_dir, root / "opt" / "viautu-studio")
     (root / "usr" / "bin").mkdir(parents=True)
@@ -128,7 +131,7 @@ def build_deb(app_dir):
 Version: {VERSION}
 Section: video
 Priority: optional
-Architecture: amd64
+Architecture: {DEB_ARCH}
 Depends: ffmpeg (>= 7:6.1), libegl1, libxkbcommon-x11-0, libxcb-cursor0, libfontconfig1, libdbus-1-3
 Installed-Size: {size_kb}
 Maintainer: Tropdilee <131278135+Tropdilee@users.noreply.github.com>
@@ -139,9 +142,11 @@ Description: Make speech in videos intelligible
  reduction, levelling and two-pass loudness normalisation. Includes AI tuning
  (DNSMOS), batch processing and Whisper transcription. Dutch and English.
 """, encoding="utf-8")
+    shutil.copy(ROOT / "packaging" / "linux" / "preinst", debian / "preinst")   # system check before installing
+    (debian / "preinst").chmod(0o755)
     debian.chmod(0o755)
     (debian / "control").chmod(0o644)
-    out = DIST / f"viautu-studio_{VERSION}_amd64.deb"
+    out = DIST / f"viautu-studio_{VERSION}_{DEB_ARCH}.deb"
     clean(out)
     run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", root, out])
     return out
@@ -167,7 +172,7 @@ def build_appimage(app_dir):
     icondir.mkdir(parents=True)
     shutil.copy(ICONS / "viautu-studio-256.png", icondir / "viautu-studio.png")
 
-    tool = BUILD / "tools" / "appimagetool-x86_64.AppImage"
+    tool = BUILD / "tools" / f"appimagetool-{APPIMAGE_ARCH}.AppImage"
     if not tool.exists():
         tool.parent.mkdir(parents=True, exist_ok=True)
         print(f"Downloading {APPIMAGETOOL}")
@@ -175,9 +180,9 @@ def build_appimage(app_dir):
         with urllib.request.urlopen(req, timeout=300) as r:
             tool.write_bytes(r.read())
         tool.chmod(0o755)
-    out = DIST / f"ViAuTu-Studio-{VERSION}-x86_64.AppImage"
+    out = DIST / f"ViAuTu-Studio-{VERSION}-{APPIMAGE_ARCH}.AppImage"
     clean(out)
-    env = dict(os.environ, ARCH="x86_64", APPIMAGE_EXTRACT_AND_RUN="1")   # works without FUSE (CI, containers)
+    env = dict(os.environ, ARCH=APPIMAGE_ARCH, APPIMAGE_EXTRACT_AND_RUN="1")   # works without FUSE (CI, containers)
     run([tool, "--no-appstream", appdir, out], env=env)
     selftest(out, {"APPIMAGE_EXTRACT_AND_RUN": "1"})
     return out

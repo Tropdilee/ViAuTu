@@ -23,6 +23,7 @@ datas = [
     (str(ROOT / "README.md"), "."),
     (str(ROOT / "README.nl.md"), "."),
     (str(ROOT / "LICENSE"), "."),
+    (str(ROOT / "RELEASE_NOTES.md"), "."),
 ]
 datas += collect_data_files("faster_whisper")          # Silero VAD model
 binaries = collect_dynamic_libs("ctranslate2")          # Whisper inference engine

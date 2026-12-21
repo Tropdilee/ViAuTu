@@ -29,6 +29,13 @@ telefoons, vergaderingen en interviews.
   waarden voor en na voor luidheid, signaal/ruis, medeklinkertekort, volumeverschil en DNSMOS-kwaliteit.
 - **Beeld zonder verlies.** De videostream wordt gekopieerd en nooit opnieuw gecodeerd. Alleen het geluid wordt opnieuw opgebouwd.
 - **Batchverwerking.** Verwerk een hele map, elk bestand met een eigen analyse.
+- **Opnemen en projecten.** Neem op via een microfoon met een live piekmeter (clip-waarschuwing, geschiedenis van
+  20 seconden, meeluisteren met koptelefoon), en bewaar een opname of video met instellingen en knippen in een
+  `.viautu`-project.
+- **Jouw taal.** Nederlands en Engels zijn ingebouwd; Beeld → Taal → Taal installeren… voegt er zo'n 100 toe
+  (automatisch online vertaald; alleen de teksten van de app worden verstuurd).
+
+Wat er per versie veranderd is: [RELEASE_NOTES.md](RELEASE_NOTES.md) (Engels), ook in de app via Help → Release notes.
 - **Video bewerken.** Knip stukken weg, houd alleen een selectie over of laat lange stiltes automatisch
   wegknippen, op een tijdlijn met miniaturen en de golfvorm. Zonder knippen wordt het beeld ongewijzigd gekopieerd.
 - **Mastering en luidheid per platform.** Klankkleur, meerbands-compressie en warmte; luidheidsdoelen voor
@@ -53,6 +60,9 @@ modellen en (behalve in de .deb) FFmpeg.
 | macOS (Apple Silicon / Intel) | `ViAuTu-Studio-…-macOS-arm64.dmg` / `-x86_64.dmg` | Sleep de app naar Programma's. Eerste keer: rechtsklik → *Open* (niet genotariseerd) |
 | Debian, Ubuntu, Kali, Mint | `viautu-studio_…_amd64.deb` | `sudo apt install ./viautu-studio_…_amd64.deb` (installeert ook FFmpeg) |
 | Elke Linux | `ViAuTu-Studio-…-x86_64.AppImage` | Maak het bestand uitvoerbaar met `chmod +x` en start het |
+| Raspberry Pi 4/5 en andere 64-bit ARM | `viautu-studio_…_arm64.deb` of `…-aarch64.AppImage` | Als hierboven. Nodig: een 64-bit systeem op basis van Debian 13 / Ubuntu 24.04 of nieuwer |
+
+**Welke apparaten het goed draaien en welke problemen hebben:** zie [docs/DEVICES.md](docs/DEVICES.md) (Engels). Elk installatieprogramma doet een systeemcontrole en waarschuwt als een apparaat tekortschiet, maar blokkeert de installatie nooit. Zwakkere apparaten kunnen **Beeld → Lichte modus** gebruiken.
 
 Elk installatieprogramma heeft vóór publicatie de ingebouwde zelftest van de app doorstaan. Je kunt dezelfde
 test op je eigen computer draaien: `viautu-studio --selftest`. Zelf bouwen: zie

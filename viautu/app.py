@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QLocale, QObject, QSettings, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QDesktopServices, QKeySequence
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog,
+from PyQt6.QtWidgets import (QDialog, QProgressDialog, QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog,
                              QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                              QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton,
                              QListWidget, QScrollArea, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem,
@@ -20,7 +20,9 @@ from . import theme as T
 from .analyzer import adapt_levels, recommend
 from .i18n import tr
 from .settings import LOUDNESS_TARGETS, PRESETS, ChainSettings, TranscribeSettings
-from .widgets import (SPECTRUM_LAYERS, Chip, FindingItem, LegendToggle, Logo, MetricTile, ModuleCard, ParamSlider,
+from .recorder import AudioRecorder
+from .widgets import (SPECTRUM_LAYERS, Chip, FindingItem, LegendToggle, LevelMeter, Logo, MetricTile, ModuleCard,
+                      ParamSlider,
                       SpectrumEqView, TimelineView, WaveformView, divider, label, make_app_icon)
 from .workers import (AnalyzeWorker, BatchWorker, ExportWorker, PreviewWorker, ThumbWorker, TuneWorker,
                       cleanup_dir)
@@ -36,11 +38,13 @@ WHISPER_MODELS = [("tiny", "tiny · 75 MB · snelst"), ("base", "base · 145 MB"
                   ("small", "small · 480 MB · aanbevolen"), ("medium", "medium · 1,5 GB · nauwkeurig"),
                   ("large-v3", "large-v3 · 3 GB · beste")]
 TAB_DIAGNOSE, TAB_CHAIN, TAB_EXPORT, TAB_BATCH, TAB_LOG = range(5)
+PROJECT_EXT = ".viautu"
 
 
 def file_filter():
     pats = " ".join(f"*.{e} *.{e.upper()}" for e in VIDEO_EXTS)
-    return tr("Video en audio ({pats});;Alle bestanden (*)").format(pats=pats)
+    return (tr("Video, audio en projecten ({pats} *{ext});;ViAuTu-projecten (*{ext});;Alle bestanden (*)")
+            .format(pats=pats, ext=PROJECT_EXT))
 
 
 def get_path(obj, path):
@@ -253,6 +257,16 @@ class MainWindow(QMainWindow):
         self.video.position.connect(self._on_video_position)
         self.video.playing.connect(lambda on: self.btn_vplay.setText("❚❚" if on else "▶"))
         self.cuts, self.cut_undo, self.cut_redo = [], [], []
+        self.light_mode = self.qs.value("light_mode", False, type=bool)
+        self.recorder = AudioRecorder()
+        self.recorder.levels.connect(lambda pk, rms, clip: self._on_levels(pk, rms, clip))
+        self.recorder.error.connect(self._on_record_error)
+        self.rec_timer = QTimer(self)
+        self.rec_timer.setInterval(200)
+        self.rec_timer.timeout.connect(self._update_rec_time)
+        self.project = None             # {"path": ..., "name": ...}
+        self.project_dirty = False
+        self.pending_project = None
         self.thumb_pixmap = None
         self.thumb_worker = None
 
@@ -262,7 +276,7 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("ViAuTu Studio")
         self.setWindowIcon(make_app_icon())
-        self.setMinimumSize(1240, 780)
+        self.setMinimumSize(960, 640)
         self.resize(1560, 960)
         self.setAcceptDrops(True)
         self._build_all()
@@ -300,6 +314,7 @@ class MainWindow(QMainWindow):
             self.spectrum.set_layer(key, toggle.isChecked())
         i = self.cmb_eq_range.findData(self.qs.value("eq_range", 18, type=int))
         self.cmb_eq_range.setCurrentIndex(max(i, 0))
+        self.tile_q.setVisible(not self.light_mode)
 
     def _save_state(self):
         self.qs.setValue("chain", json.dumps(self.settings.to_dict()))
@@ -363,6 +378,10 @@ class MainWindow(QMainWindow):
         h.addSpacing(24)
         info = QVBoxLayout()
         info.setSpacing(4)
+        self.lbl_project = label("", "Dim")
+        self.lbl_project.setVisible(False)
+        self.lbl_project.setToolTip(tr("Huidig project: Bestand → Project opslaan (Ctrl+S)"))
+        info.addWidget(self.lbl_project)
         self.lbl_file = label(tr("Geen bestand geopend"), "H3")
         info.addWidget(self.lbl_file)
         chips = QHBoxLayout()
@@ -420,8 +439,10 @@ class MainWindow(QMainWindow):
         switch.setSpacing(0)
         self.btn_view_sound = QPushButton("♪  " + tr("Geluid"))
         self.btn_view_video = QPushButton("▣  " + tr("Video bewerken"))
+        self.btn_view_rec = QPushButton("●  " + tr("Opnemen"))
         grp = QButtonGroup(self.btn_view_sound)
-        for b, pos, i in ((self.btn_view_sound, "left", 0), (self.btn_view_video, "right", 1)):
+        for b, pos, i in ((self.btn_view_sound, "left", 0), (self.btn_view_video, "mid", 1),
+                          (self.btn_view_rec, "right", 2)):
             b.setCheckable(True)
             b.setProperty("variant", "seg")
             b.setProperty("pos", pos)
@@ -432,11 +453,20 @@ class MainWindow(QMainWindow):
         self.btn_view_sound.setChecked(True)
         self.btn_view_sound.setToolTip(tr("Geluid analyseren, beluisteren en afstellen (F2)"))
         self.btn_view_video.setToolTip(tr("Video knippen: begin en eind, stukken eruit, lange stiltes (F3)"))
+        self.btn_view_rec.setToolTip(tr("Geluid opnemen via een microfoon, met live niveaumeter (F4)"))
         switch.addStretch()
         v.addLayout(switch)
         self.stage_stack = QStackedWidget()
-        self.stage_stack.addWidget(self._build_sound_page())
-        self.stage_stack.addWidget(self._build_editor_page())
+        # Small screens scroll instead of squeezing graphs and meters on top of each other
+        for page, min_h in ((self._build_sound_page(), 900), (self._build_editor_page(), 860),
+                            (self._build_record_page(), 720)):
+            area = QScrollArea()
+            area.setWidgetResizable(True)
+            area.setFrameShape(QFrame.Shape.NoFrame)
+            area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            page.setMinimumHeight(min_h)
+            area.setWidget(page)
+            self.stage_stack.addWidget(area)
         v.addWidget(self.stage_stack, 1)
         return stage
 
@@ -694,10 +724,84 @@ class MainWindow(QMainWindow):
         v.addLayout(row)
         return page
 
+    def _build_record_page(self):
+        """Record from a microphone with a live level meter; the recording opens for analysis."""
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.setContentsMargins(0, 12, 0, 16)
+        v.setSpacing(12)
+        card, cv = self._card(tr("Audio-ingang"))
+        row = QHBoxLayout()
+        self.cmb_input = QComboBox()
+        self.cmb_input.setMinimumWidth(180)
+        self.cmb_input.currentIndexChanged.connect(lambda _: self._start_input())
+        row.addWidget(label(tr("Microfoon"), "Dim"))
+        row.addWidget(self.cmb_input, 1)
+        b = QPushButton(tr("Vernieuwen"))
+        b.setProperty("variant", "ghost")
+        b.setToolTip(tr("Lijst met microfoons opnieuw ophalen (bijvoorbeeld na het insteken van een USB-microfoon)"))
+        b.clicked.connect(self._fill_inputs)
+        row.addWidget(b)
+        self.cmb_rec_channels = QComboBox()
+        self.cmb_rec_channels.addItem(tr("Mono (spraak)"), 1)
+        self.cmb_rec_channels.addItem(tr("Stereo"), 2)
+        self.cmb_rec_channels.currentIndexChanged.connect(lambda _: self._start_input())
+        row.addWidget(self.cmb_rec_channels)
+        cv.addLayout(row)
+        self.sl_rec_gain = ParamSlider(tr("Ingangsvolume"), 0, 100, 1, 0, "%",
+                                       tip=tr("Volume waarmee de microfoon wordt opgenomen. Rood in de meter = te hard."))
+        self.sl_rec_gain.setValue(100)
+        self.sl_rec_gain.valueChanged.connect(lambda v: self.recorder.set_volume(v / 100))
+        cv.addWidget(self.sl_rec_gain)
+        self.chk_rec_monitor = QCheckBox(tr("Meeluisteren (alleen met koptelefoon!)"))
+        self.chk_rec_monitor.setToolTip(tr("Je hoort de microfoon live terug. Met luidsprekers ontstaat rondzingen."))
+        self.chk_rec_monitor.toggled.connect(self.recorder.set_monitor)
+        cv.addWidget(self.chk_rec_monitor)
+        v.addWidget(card)
+
+        card, cv = self._card(tr("Live niveau"))
+        self.meter = LevelMeter()
+        cv.addWidget(self.meter)
+        self.lbl_levels = label("", "H3")
+        cv.addWidget(self.lbl_levels)
+        cv.addWidget(label(tr("Richt op pieken rond −12 tot −6 dBFS (geel). Rood of CLIP = te hard: zet het "
+                              "ingangsvolume lager of ga verder van de microfoon. Spraak die alleen in het groen "
+                              "blijft, kan ViAuTu later nog versterken."), "Faint", wrap=True))
+        v.addWidget(card, 1)
+
+        card, cv = self._card(tr("Opname"))
+        row = QHBoxLayout()
+        self.btn_record = QPushButton("●  " + tr("Opnemen"))
+        self.btn_record.setMinimumHeight(44)
+        self.btn_record.setStyleSheet(f"QPushButton {{ background: {T.BAD}; color: white; border: none; "
+                                      f"font-size: 11pt; padding: 8px 22px; border-radius: 10px; }}"
+                                      f"QPushButton:disabled {{ background: {T.BG3}; color: {T.TEXT_FAINT}; }}")
+        self.btn_record.clicked.connect(self.toggle_recording)
+        row.addWidget(self.btn_record)
+        self.lbl_rec_time = label("0:00.0", "H1")
+        row.addWidget(self.lbl_rec_time)
+        row.addStretch()
+        self.chk_rec_open = QCheckBox(tr("Na stoppen openen en analyseren"))
+        self.chk_rec_open.setChecked(True)
+        row.addWidget(self.chk_rec_open)
+        cv.addLayout(row)
+        self.lbl_rec_dir = label("", "Faint", wrap=True)
+        cv.addWidget(self.lbl_rec_dir)
+        self.rec_list = QListWidget()
+        self.rec_list.setMaximumHeight(110)
+        self.rec_list.setToolTip(tr("Dubbelklik om een opname te openen"))
+        self.rec_list.itemDoubleClicked.connect(lambda it: self.open_file(it.data(Qt.ItemDataRole.UserRole)))
+        cv.addWidget(self.rec_list)
+        v.addWidget(card)
+        if not self.recorder.available:
+            self.btn_record.setEnabled(False)
+            cv.addWidget(label(tr("Opnemen niet beschikbaar (QtMultimedia ontbreekt)."), "Dim"))
+        return page
+
     def _build_inspector(self):
         frame = QFrame()
         frame.setObjectName("Inspector")
-        frame.setMinimumWidth(470)
+        frame.setMinimumWidth(400)
         v = QVBoxLayout(frame)
         v.setContentsMargins(10, 8, 10, 10)
         self.tabs = QTabWidget()
@@ -1233,6 +1337,11 @@ class MainWindow(QMainWindow):
         mb.clear()
 
         m = mb.addMenu(tr("&Bestand"))
+        self._act(m, tr("Nieuw project…"), self.new_project, "Ctrl+N")
+        self._act(m, tr("Project openen…"), self.open_project_dialog, "Ctrl+Shift+O")
+        self._act(m, tr("Project opslaan"), self.save_project, "Ctrl+S")
+        self._act(m, tr("Project opslaan als…"), lambda: self.save_project(save_as=True), "Ctrl+Shift+S")
+        m.addSeparator()
         self._act(m, tr("Openen…"), self.choose_file, "Ctrl+O")
         self.recent_menu = m.addMenu(tr("Recent geopend"))
         self._fill_recent()
@@ -1319,15 +1428,27 @@ class MainWindow(QMainWindow):
         m = mb.addMenu(tr("Bee&ld"))
         self._act(m, tr("Geluid"), lambda: self.set_stage_page(0), "F2")
         self._act(m, tr("Video bewerken"), lambda: self.set_stage_page(1), "F3")
+        self._act(m, tr("Opnemen"), lambda: self.set_stage_page(2), "F4")
+        m.addSeparator()
+        a = m.addAction(tr("Lichte modus (voor tragere computers)"))
+        a.setCheckable(True)
+        a.setChecked(self.light_mode)
+        a.setToolTip(tr("Zet de AI-kwaliteitsmeting en AI-afstemming uit: scheelt tot 1 GB geheugen en veel rekentijd."))
+        a.toggled.connect(self.set_light_mode)
         m.addSeparator()
         for i, name in enumerate((tr("Diagnose"), tr("Keten"), tr("Export"), tr("Batch"), tr("Log"))):
             self._act(m, name, lambda i=i: self.tabs.setCurrentIndex(i), f"Ctrl+{i + 1}")
         m.addSeparator()
-        self._radio_menu(m, "Taal / Language", "fn", self.change_language, list(i18n.LANGUAGES.items()))
+        lm = self._radio_menu(m, "Taal / Language", "fn", self.change_language, list(i18n.refresh().items()))
+        lm.addSeparator()
+        self._act(lm, tr("Taal installeren…"), self.install_language)
+        self._act(lm, tr("Taal verwijderen…"), self.remove_language)
 
         m = mb.addMenu(tr("&Help"))
         self._act(m, tr("Sneltoetsen"), self.show_shortcuts, "F1")
+        self._act(m, tr("Systeemcontrole…"), lambda: self.show_system_check(force=True))
         self._act(m, tr("Handleiding (README)"), self.open_readme)
+        self._act(m, tr("Release notes"), self.show_release_notes)
         m.addSeparator()
         self._act(m, tr("Over ViAuTu Studio"), self.show_about)
         self._sync_menu()
@@ -1433,6 +1554,7 @@ class MainWindow(QMainWindow):
             self.timeline.set_thumbs(self.thumb_pixmap)
         self._apply_cuts()
         self.set_stage_page(keep["page"])
+        self._update_title()
         self.lbl_stage.setText(tr("Taal gewijzigd"))
 
     # ---------------------------------------------------------- settings <-> controls
@@ -1482,12 +1604,28 @@ class MainWindow(QMainWindow):
             self.lbl_noise_print.setText(txt)
         self._sync_menu()
 
+    def _mark_dirty(self):
+        if self.project and not self.project_dirty:
+            self.project_dirty = True
+            self._update_title()
+
+    def _update_title(self):
+        if self.project:
+            self.setWindowTitle(f"{self.project['name']}{' •' if self.project_dirty else ''} — ViAuTu Studio")
+            self.lbl_project.setText("▤  " + self.project["name"] + (" •" if self.project_dirty else ""))
+            self.lbl_project.setVisible(True)
+        else:
+            self.setWindowTitle("ViAuTu Studio")
+            self.lbl_project.setVisible(False)
+
     def on_settings_changed(self, source):
         if source == "graph":
             self._refresh_controls()
         self.spectrum.update()
         if source != "preset":
             self._mark_custom()
+        if self.input_path:
+            self._mark_dirty()
         if source != "graph":
             self.schedule_preview()
 
@@ -1604,6 +1742,9 @@ class MainWindow(QMainWindow):
 
     def open_file(self, path):
         path = str(Path(path).resolve())
+        if path.lower().endswith(PROJECT_EXT):
+            self.open_project(path)
+            return
         if self._busy():
             QMessageBox.information(self, tr("Bezig"), tr("Wacht tot de huidige taak klaar is."))
             return
@@ -1629,6 +1770,7 @@ class MainWindow(QMainWindow):
         self._show_file_info(info)
         self.analysis = self.recommended = self.tune_report = self.last_metrics = None
         self.cuts, self.cut_undo, self.cut_redo = [], [], []
+        self.light_mode = self.qs.value("light_mode", False, type=bool)
         self.thumb_pixmap = None
         self.timeline.set_media(0, None, [])
         self.timeline.set_thumbs(None)
@@ -1722,7 +1864,10 @@ class MainWindow(QMainWindow):
         busy = self._busy()
         has = self.input_path is not None
         self.btn_analyze.setEnabled(has and not busy)
-        self.btn_ai.setEnabled(has and self.analysis is not None and not busy and quality.available())
+        self.btn_ai.setEnabled(has and self.analysis is not None and not busy and quality.available()
+                               and not self.light_mode)
+        if self.light_mode:
+            self.btn_ai.setToolTip(tr("Niet beschikbaar in de lichte modus (menu Beeld)."))
         self.btn_export.setEnabled(has and not busy)
         self.btn_export2.setEnabled(has and not busy)
         self.btn_open.setEnabled(not busy)
@@ -1774,6 +1919,17 @@ class MainWindow(QMainWindow):
         self.log(tr("Analyse: ") + " | ".join(f.title for f in findings))
         preset = self.cmb_preset.currentData()
         self.apply_preset(preset if preset not in (None, "custom", "ai") else "auto")
+        pending, self.pending_project = self.pending_project, None
+        if pending and pending.get("media") == self.input_path:
+            if pending.get("settings"):
+                self.set_settings(ChainSettings.from_dict(pending["settings"]))
+                self._set_preset_label("custom")
+            self.cuts, self.cut_undo, self.cut_redo = [], [], []
+            self._set_cuts([tuple(c) for c in pending.get("cuts", [])], record=False)
+            if pending.get("preview_start") is not None:
+                self.wave.set_preview(float(pending["preview_start"]), self.wave.preview_len)
+            self.project_dirty = False
+            self._update_title()
         self._update_buttons()
         self.render_preview()
         if self.chk_auto_ai.isChecked() and quality.available():
@@ -1802,7 +1958,7 @@ class MainWindow(QMainWindow):
             self.findings_box.addWidget(FindingItem(f.level, f.title, f.detail))
 
     def start_tune(self):
-        if not self.analysis or self._busy() or not quality.available():
+        if not self.analysis or self._busy() or not quality.available() or self.light_mode:
             return
         self._progress(0, tr("AI-afstemming: varianten beluisteren met DNSMOS…"), cancellable=True)
         self.log(tr("AI-afstemming gestart"))
@@ -1945,7 +2101,7 @@ class MainWindow(QMainWindow):
         self.preview_stale = False
         w = PreviewWorker(self.input_path, self.wave.preview_start, self.wave.preview_len,
                           self.settings.copy(), self.chk_match.isChecked(), outdir,
-                          monitor=self.chk_monitor.isChecked())
+                          monitor=self.chk_monitor.isChecked(), dnsmos=not self.light_mode)
         self.preview_worker = w
         w.rendered.connect(self._on_preview_rendered)
         w.metrics.connect(self._on_preview_metrics)
@@ -2138,12 +2294,17 @@ class MainWindow(QMainWindow):
 
     def set_stage_page(self, i):
         self.stage_stack.setCurrentIndex(i)
-        (self.btn_view_sound if i == 0 else self.btn_view_video).setChecked(True)
-        if i == 1:
+        (self.btn_view_sound, self.btn_view_video, self.btn_view_rec)[i].setChecked(True)
+        if i in (1, 2):
             self.player.stop()
+        if i == 1:
             self._ensure_thumbs()
         else:
             self.video.pause()
+        if i == 2:
+            self._start_input()
+        elif self.recorder.writer is None:
+            self.recorder.stop()
         self._update_edit_buttons()
         self._sync_menu()
 
@@ -2220,6 +2381,8 @@ class MainWindow(QMainWindow):
             self.cut_redo.clear()
         self.cuts = new
         self._apply_cuts()
+        if record:
+            self._mark_dirty()
 
     def _apply_cuts(self):
         dur = self._duration()
@@ -2308,6 +2471,212 @@ class MainWindow(QMainWindow):
     def edit_clear(self):
         self._set_cuts([])
 
+    # ---------------------------------------------------------- recording
+
+    def _fill_inputs(self):
+        current = self.cmb_input.currentData()
+        self.cmb_input.blockSignals(True)
+        self.cmb_input.clear()
+        default_index = 0
+        for i, (dev_id, name, is_default) in enumerate(self.recorder.devices()):
+            self.cmb_input.addItem(name + ("  ·  " + tr("standaard") if is_default else ""), dev_id)
+            if is_default:
+                default_index = i
+        if not self.cmb_input.count():
+            self.cmb_input.addItem(tr("Geen microfoon gevonden"), None)
+        i = self.cmb_input.findData(current)
+        self.cmb_input.setCurrentIndex(i if i >= 0 else default_index)
+        self.cmb_input.blockSignals(False)
+
+    def _start_input(self):
+        if self.recorder.writer is not None or self.stage_stack.currentIndex() != 2:
+            return
+        if not self.cmb_input.count():
+            self._fill_inputs()
+        self.meter.reset()
+        dev = self.cmb_input.currentData()
+        ok = dev is not None and self.recorder.start(dev, self.cmb_rec_channels.currentData(),
+                                                      self.sl_rec_gain.value() / 100)
+        self.btn_record.setEnabled(bool(ok))
+        if ok and self.chk_rec_monitor.isChecked():
+            self.recorder.set_monitor(True)
+        self.lbl_rec_dir.setText(tr("Opnames worden bewaard in: {d}").format(d=self._recordings_dir()))
+
+    def _on_levels(self, peak, rms, clipped):
+        self.meter.push(peak, rms, clipped)
+        self.lbl_levels.setText(tr("Piek {p} dBFS  ·  gemiddeld {r} dBFS  ·  clips {c}").format(
+            p=f"{self.meter.hold:.1f}", r=f"{self.meter.rms:.1f}", c=self.meter.clips))
+
+    def _on_record_error(self, code):
+        self.btn_record.setEnabled(False)
+        self.lbl_levels.setText({"no-device": tr("Geen microfoon gevonden."),
+                                 "QtMultimedia": tr("Opnemen niet beschikbaar (QtMultimedia ontbreekt).")}.get(
+            code, tr("De microfoon kon niet worden gestart.")))
+
+    def _recordings_dir(self):
+        if self.project:
+            d = Path(self.project["path"]).parent / "opnames"
+        else:
+            d = Path(self.qs.value("record_dir", str(Path.home() / "ViAuTu" / "opnames")))
+        return d
+
+    def toggle_recording(self):
+        if self.recorder.writer is not None:
+            self.stop_recording()
+            return
+        import datetime
+        d = self._recordings_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"opname_{datetime.datetime.now():%Y%m%d_%H%M%S}.wav"
+        if self.recorder.source is None:
+            self._start_input()
+        if self.recorder.record(path):
+            self.btn_record.setText("■  " + tr("Stoppen"))
+            self.cmb_input.setEnabled(False)
+            self.cmb_rec_channels.setEnabled(False)
+            self.rec_timer.start()
+            self.log(tr("Opname gestart: {p}").format(p=path))
+
+    def _update_rec_time(self):
+        t = self.recorder.elapsed()
+        self.lbl_rec_time.setText(f"{int(t // 60)}:{t % 60:04.1f}")
+
+    def stop_recording(self):
+        result = self.recorder.stop_recording()
+        self.rec_timer.stop()
+        self.btn_record.setText("●  " + tr("Opnemen"))
+        self.cmb_input.setEnabled(True)
+        self.cmb_rec_channels.setEnabled(True)
+        if not result:
+            return
+        path, seconds = result
+        from PyQt6.QtWidgets import QListWidgetItem
+        it = QListWidgetItem(f"{Path(path).name}   ({seconds:.1f} s)")
+        it.setData(Qt.ItemDataRole.UserRole, path)
+        self.rec_list.insertItem(0, it)
+        self.log(tr("Opname opgeslagen: {p} ({s} s)").format(p=path, s=f"{seconds:.1f}"))
+        if self.project:
+            self.project.setdefault("recordings", []).append(path)
+            self._mark_dirty()
+        if self.chk_rec_open.isChecked() and seconds >= 1.0:
+            self.recorder.stop()
+            self.set_stage_page(0)
+            self.open_file(path)
+
+    # ---------------------------------------------------------- projects
+
+    def new_project(self):
+        name, ok = QInputDialog.getText(self, tr("Nieuw project"), tr("Naam van het project:"))
+        name = name.strip()
+        if not ok or not name:
+            return
+        safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in name).strip() or "project"
+        base = QFileDialog.getExistingDirectory(self, tr("Waar komt de projectmap?"),
+                                                self.qs.value("project_dir", str(Path.home() / "ViAuTu")))
+        if not base:
+            return
+        folder = Path(base) / safe
+        path = folder / f"{safe}{PROJECT_EXT}"
+        if path.exists():
+            QMessageBox.warning(self, tr("Nieuw project"), tr("Er bestaat al een project met die naam in deze map."))
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+        self.qs.setValue("project_dir", base)
+        self.project = {"path": str(path), "name": name, "recordings": []}
+        self._write_project()
+        self.recent = [str(path)] + [f for f in self.recent if f != str(path)][:9]
+        self._fill_recent()
+        self.lbl_stage.setText(tr("Project '{n}' aangemaakt in {d}").format(n=name, d=folder))
+        if self.stage_stack.currentIndex() == 2:
+            self.lbl_rec_dir.setText(tr("Opnames worden bewaard in: {d}").format(d=self._recordings_dir()))
+
+    def _project_data(self):
+        folder = Path(self.project["path"]).parent
+
+        def rel(p):
+            try:
+                return str(Path(p).resolve().relative_to(folder))
+            except ValueError:
+                return str(p)
+        return {
+            "format": "viautu-project", "version": 1, "app_version": __version__,
+            "name": self.project["name"],
+            "media": rel(self.input_path) if self.input_path else None,
+            "settings": self.settings.to_dict() if self.input_path else None,
+            "cuts": [list(c) for c in self.cuts],
+            "preview_start": self.wave.preview_start if self.analysis else None,
+            "output": self.out_edit.text() or None,
+            "recordings": [rel(p) for p in self.project.get("recordings", [])],
+        }
+
+    def _write_project(self):
+        data = self._project_data()
+        tmp = self.project["path"] + ".tmp"
+        Path(tmp).write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.project["path"])
+        self.project_dirty = False
+        self._update_title()
+
+    def save_project(self, save_as=False):
+        if self.project is None or save_as:
+            start = self.qs.value("project_dir", str(Path.home() / "ViAuTu"))
+            if self.input_path:
+                start = str(Path(start) / (Path(self.input_path).stem + PROJECT_EXT))
+            f, _ = QFileDialog.getSaveFileName(self, tr("Project opslaan als"), start,
+                                               tr("ViAuTu-project (*{ext})").format(ext=PROJECT_EXT))
+            if not f:
+                return
+            if not f.endswith(PROJECT_EXT):
+                f += PROJECT_EXT
+            recordings = (self.project or {}).get("recordings", [])
+            self.project = {"path": f, "name": Path(f).stem, "recordings": recordings}
+            self.recent = [f] + [x for x in self.recent if x != f][:9]
+            self._fill_recent()
+        self._write_project()
+        self.lbl_stage.setText(tr("Project opgeslagen: {p}").format(p=self.project["path"]))
+
+    def open_project_dialog(self):
+        f, _ = QFileDialog.getOpenFileName(self, tr("Project openen"), self.qs.value("project_dir", ""),
+                                           tr("ViAuTu-project (*{ext})").format(ext=PROJECT_EXT))
+        if f:
+            self.open_project(f)
+
+    def open_project(self, path):
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            if data.get("format") != "viautu-project":
+                raise ValueError(tr("geen ViAuTu-project"))
+        except Exception as e:
+            QMessageBox.warning(self, tr("Project openen"), tr("Kan project niet lezen: {e}").format(e=e))
+            return
+        folder = Path(path).parent
+
+        def absolute(p):
+            return str((folder / p).resolve()) if p and not Path(p).is_absolute() else p
+        self.project = {"path": str(Path(path).resolve()), "name": data.get("name") or Path(path).stem,
+                        "recordings": [absolute(p) for p in data.get("recordings", [])]}
+        self.recent = [self.project["path"]] + [f for f in self.recent if f != self.project["path"]][:9]
+        self._fill_recent()
+        self.rec_list.clear()
+        from PyQt6.QtWidgets import QListWidgetItem
+        for r in self.project["recordings"]:
+            if os.path.isfile(r):
+                it = QListWidgetItem(Path(r).name)
+                it.setData(Qt.ItemDataRole.UserRole, r)
+                self.rec_list.addItem(it)
+        media = absolute(data.get("media"))
+        self.project_dirty = False
+        self._update_title()
+        if media and os.path.isfile(media):
+            self.pending_project = dict(data, media=str(Path(media).resolve()))
+            self.open_file(media)
+            if data.get("output"):
+                self.out_edit.setText(data["output"])
+        elif media:
+            QMessageBox.warning(self, tr("Project openen"),
+                                tr("Het bestand van dit project is niet gevonden:\n{p}").format(p=media))
+        self.lbl_stage.setText(tr("Project geopend: {n}").format(n=self.project["name"]))
+
     # ---------------------------------------------------------- help
 
     def show_shortcuts(self):
@@ -2326,15 +2695,112 @@ class MainWindow(QMainWindow):
         path = ROOT / name if (ROOT / name).exists() else ROOT / "README.md"
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
+    def set_light_mode(self, on):
+        self.light_mode = bool(on)
+        self.qs.setValue("light_mode", self.light_mode)
+        self.tile_q.setVisible(not self.light_mode)
+        self._update_buttons()
+        self.lbl_stage.setText(tr("Lichte modus aan: geen AI-kwaliteitsmeting en AI-afstemming.") if on
+                               else tr("Lichte modus uit"))
+
+    def show_system_check(self, force=False):
+        """First start (once per version) or Help -> System check: shows what may not run well here."""
+        key = f"syscheck_seen_{__version__}"
+        if not force and self.qs.value(key, False, type=bool):
+            return
+        from . import syscheck
+        report = syscheck.run(bench=True)
+        self.qs.setValue(key, True)
+        if not force and report.level == "ok":
+            return
+        icons = {"ok": "✓", "warn": "!", "bad": "✕"}
+        colours = {"ok": T.OK, "warn": T.WARN, "bad": T.BAD}
+        rows = "".join(f"<tr><td style='color:{colours[c.level]}; font-weight:700'>{icons[c.level]}</td>"
+                       f"<td>&nbsp;<b>{c.title}</b><br>&nbsp;{c.detail}</td></tr>" for c in report.checks)
+        verdict = {"ok": tr("Deze computer is geschikt."), "warn": tr("Werkt, met beperkingen (zie hierboven)."),
+                   "bad": tr("Niet aanbevolen: de app kan traag zijn of vastlopen.")}[report.level]
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("Systeemcontrole"))
+        box.setText(f"<b>{report.device}</b><table cellspacing='4'>{rows}</table><p>{verdict}</p>")
+        light = None
+        if report.light_mode and not self.light_mode:
+            light = box.addButton(tr("Lichte modus aanzetten"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(tr("Doorgaan") if not force else tr("Sluiten"), QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if light is not None and box.clickedButton() is light:
+            self.set_light_mode(True)
+
     def show_about(self):
-        QMessageBox.about(self, tr("Over ViAuTu Studio"), tr(
-            "<h3>ViAuTu Studio {v}</h3>"
-            "<p>Maakt spraak in video's verstaanbaar: automatische analyse, een professionele audioketen en "
-            "AI-afstemming.</p>"
-            "<p><b>Met dank aan</b><br>FFmpeg · PyQt6 · faster-whisper (Whisper) · Silero VAD<br>"
-            "RNNoise (Xiph, BSD-3) · RNNoise-modellen van Gregor Richards<br>"
-            "DNSMOS P.835 © Microsoft, CC BY 4.0</p>"
-            "<p>Licentie: GPL-3.0</p>").format(v=__version__))
+        from .about import AboutDialog
+        AboutDialog(self, self.show_release_notes, lambda: self.show_system_check(force=True)).exec()
+
+    def show_release_notes(self):
+        from .release_notes import ReleaseNotesDialog
+        ReleaseNotesDialog(self).exec()
+
+    # ---------------------------------------------------------- installed languages
+
+    def install_language(self):
+        from .language_installer import LanguageDownloadWorker, LanguageSearchDialog
+        if self._busy():
+            QMessageBox.information(self, tr("Taal installeren"), tr("Wacht tot de huidige taak klaar is."))
+            return
+        dlg = LanguageSearchDialog(self)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.selected:
+            return
+        code, name, english, api_code = dlg.selected
+        progress = QProgressDialog(tr("Vertaling voor {n} wordt gemaakt…").format(n=name), tr("Annuleren"), 0, 1, self)
+        progress.setWindowTitle(tr("Taal installeren"))
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        self.lang_worker = worker = LanguageDownloadWorker(code, name, english, api_code)
+        progress.canceled.connect(worker.requestInterruption)
+        worker.progress.connect(lambda done, total: (progress.setMaximum(total), progress.setValue(done)))
+        worker.finished_install.connect(lambda complete, err: self._language_installed(progress, code, name,
+                                                                                         complete, err))
+        worker.start()
+
+    def _language_installed(self, progress, code, name, complete, error):
+        progress.close()
+        i18n.refresh()
+        if code not in i18n.LANGUAGES:
+            QMessageBox.warning(self, tr("Taal installeren"),
+                                tr("{n} kon niet worden geïnstalleerd: {e}").format(n=name, e=error))
+            self._build_menu()
+            return
+        if not complete:
+            QMessageBox.information(self, tr("Taal installeren"), tr(
+                "{n} is deels vertaald ({e}). Teksten die nog ontbreken staan in het Engels. Kies de taal later "
+                "nog eens bij Taal installeren om verder te gaan.").format(n=name, e=error))
+        self.log(tr("Taal geïnstalleerd: {n}").format(n=name))
+        if i18n.language() == code:
+            i18n.set_language(code)       # reload the updated texts
+            self._rebuild_ui()
+        else:
+            self.change_language(code)
+
+    def remove_language(self):
+        from .language_installer import remove_language
+        installed = {c: d.get("name", c) for c, d in i18n.installed_languages().items()}
+        if not installed:
+            QMessageBox.information(self, tr("Taal verwijderen"), tr(
+                "Er zijn geen geïnstalleerde talen. Nederlands en Engels zijn ingebouwd."))
+            return
+        names = list(installed.values())
+        name, ok = QInputDialog.getItem(self, tr("Taal verwijderen"), tr("Welke taal?"), names, 0, False)
+        if not ok:
+            return
+        code = next(c for c, n in installed.items() if n == name)
+        if QMessageBox.question(self, tr("Taal verwijderen"), tr(
+                "{n} verwijderen? Je kunt de taal later opnieuw installeren.").format(n=name)) \
+                != QMessageBox.StandardButton.Yes:
+            return
+        remove_language(code)
+        if i18n.language() == code:
+            self.change_language("en")
+        else:
+            self._build_menu()
+        self.lbl_stage.setText(tr("{n} is verwijderd.").format(n=name))
 
     # ---------------------------------------------------------- misc
 
@@ -2342,6 +2808,19 @@ class MainWindow(QMainWindow):
         self.log_box.appendPlainText(text)
 
     def closeEvent(self, e):
+        if self.recorder.writer is not None:
+            self.stop_recording()
+        if self.project and self.project_dirty:
+            r = QMessageBox.question(self, tr("Project niet opgeslagen"),
+                                     tr("Wijzigingen in '{n}' opslaan?").format(n=self.project["name"]),
+                                     QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                                     | QMessageBox.StandardButton.Cancel)
+            if r == QMessageBox.StandardButton.Cancel:
+                e.ignore()
+                return
+            if r == QMessageBox.StandardButton.Save:
+                self.save_project()
+        self.recorder.stop()
         running = [w for w in (self.export_worker, self.batch_worker, self.tune_worker) if w and w.isRunning()]
         if running:
             r = QMessageBox.question(self, tr("Bezig"), tr("Er loopt nog een taak. Annuleren en afsluiten?"))
@@ -2365,7 +2844,7 @@ class MainWindow(QMainWindow):
 
 def initial_language(qs):
     saved = qs.value("language", "")
-    if saved in i18n.LANGUAGES:
+    if saved in i18n.refresh():
         return saved
     return "nl" if QLocale.system().language() == QLocale.Language.Dutch else "en"
 
@@ -2404,6 +2883,13 @@ class StudioApp(QApplication):
 
 
 def main():
+    if "--check" in sys.argv:
+        from . import syscheck
+        i18n.set_language(initial_language(QSettings("ViAuTu", "Studio")))
+        report = syscheck.run()
+        if sys.stdout is not None:
+            print(syscheck.text_report(report))
+        sys.exit({"ok": 0, "warn": 0, "bad": 2}[report.level])
     if "--selftest" in sys.argv:
         for name in ("stdout", "stderr"):           # windowed builds have no console
             if getattr(sys, name) is None:
@@ -2423,6 +2909,7 @@ def main():
     w = MainWindow()
     w.show()
     app.window = w
+    QTimer.singleShot(600, w.show_system_check)
     files = [a for a in sys.argv[1:] if os.path.isfile(a)] + app.pending
     if files:
         QTimer.singleShot(200, lambda f=files[0]: w.open_file(f))

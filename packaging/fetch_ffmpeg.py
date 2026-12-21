@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Downloads static FFmpeg + ffprobe builds to bundle with the installers.
 
-  Windows / Linux x86_64: BtbN/FFmpeg-Builds, newest release branch, GPL ("latest" GitHub release)
+  Windows / Linux x86_64 / Linux ARM64: BtbN/FFmpeg-Builds, newest release branch, GPL ("latest" release)
   macOS arm64 / x86_64:   ffmpeg.martin-riedl.de, latest release
 
 Usage: python packaging/fetch_ffmpeg.py [target_dir]     (default: packaging/build/ffmpeg)
@@ -10,6 +10,7 @@ FFmpeg is GPL software; its source code is available from https://ffmpeg.org.
 
 import io
 import json
+import os
 import platform
 import re
 import shutil
@@ -31,7 +32,11 @@ def _get(url, attempts=3):
     last = None
     for _ in range(attempts):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "viautu-build"})
+            headers = {"User-Agent": "viautu-build"}
+            token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+            if token and url.startswith("https://api.github.com/"):
+                headers["Authorization"] = f"Bearer {token}"     # avoids the anonymous rate limit in CI
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=300) as r:
                 return r.read()
         except Exception as e:      # flaky mirrors: retry
@@ -88,8 +93,8 @@ def fetch(target=DEFAULT_TARGET):
         url, name = _btbn_asset("win64", ".zip")
         print(f"FFmpeg: {name}")
         files = _extract_members(_get(url), "zip", {"ffmpeg.exe", "ffprobe.exe"}, target)
-    elif system == "Linux" and machine in ("x86_64", "amd64"):
-        url, name = _btbn_asset("linux64", ".tar.xz")
+    elif system == "Linux" and machine in ("x86_64", "amd64", "aarch64", "arm64"):
+        url, name = _btbn_asset("linuxarm64" if machine in ("aarch64", "arm64") else "linux64", ".tar.xz")
         print(f"FFmpeg: {name}")
         files = _extract_members(_get(url), "tar", {"ffmpeg", "ffprobe"}, target)
     elif system == "Darwin":

@@ -17,6 +17,8 @@ jobs:
         include:
           - name: Linux (.deb + AppImage)
             os: ubuntu-24.04          # the app needs FFmpeg 6.1+; 22.04 ships 4.4
+          - name: Linux ARM64 (.deb + AppImage, Raspberry Pi 4/5)
+            os: ubuntu-24.04-arm
           - name: Windows (setup.exe)
             os: windows-latest
           - name: macOS Apple Silicon (.dmg)
@@ -47,6 +49,8 @@ jobs:
         run: pip install -r requirements.txt -r requirements-build.txt
 
       - name: Build installers (includes the self-test of the packaged app)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python packaging/build.py
 
       - name: Open the .dmg like a user would (signature, icon, start the app)

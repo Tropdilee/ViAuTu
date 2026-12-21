@@ -66,8 +66,10 @@ class PreviewWorker(QThread):
     metrics = pyqtSignal(object, object)            # before, after (dicts)
     failed = pyqtSignal(str)
 
-    def __init__(self, path, start, duration, settings, match, outdir, with_metrics=True, monitor=False):
+    def __init__(self, path, start, duration, settings, match, outdir, with_metrics=True, monitor=False,
+                 dnsmos=True):
         super().__init__()
+        self.dnsmos = dnsmos          # off in light mode: the quality model needs up to 1 GB
         self.path, self.start_t, self.duration = path, start, duration
         self.settings, self.match, self.outdir = settings, match, outdir
         self.with_metrics, self.monitor = with_metrics and not monitor, monitor
@@ -76,8 +78,7 @@ class PreviewWorker(QThread):
     def cancel(self):
         self.runner.cancel()
 
-    @staticmethod
-    def _measure(path, wav_for_quality):
+    def _measure(self, path, wav_for_quality):
         a = analyzer.analyze(path)
         m = {
             "lufs": a.integrated_lufs,
@@ -86,7 +87,7 @@ class PreviewWorker(QThread):
             "spread": a.speech_spread_db,
             "analysis": a,
         }
-        if quality.available():
+        if quality.available() and self.dnsmos:
             try:
                 m["dnsmos"] = quality.score_file(wav_for_quality)
             except Exception:

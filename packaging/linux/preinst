@@ -1,0 +1,37 @@
+#!/bin/sh
+# ViAuTu Studio: system check before installing. Only warns, never stops the installation.
+[ "$1" = "install" ] || [ "$1" = "upgrade" ] || exit 0
+
+warn=0
+say() { echo "ViAuTu Studio: $*" >&2; }
+
+mem_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null)
+mem_mb=$(( ${mem_kb:-0} / 1024 ))
+cores=$(nproc 2>/dev/null || echo 1)
+model=""; [ -r /proc/device-tree/model ] && model=$(tr -d '\0' < /proc/device-tree/model)
+glibc=$(ldd --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+$')
+
+if [ "$mem_mb" -gt 0 ] && [ "$mem_mb" -lt 1800 ]; then
+  say "WARNING: only ${mem_mb} MB memory. The app may freeze or be closed; use light mode (View menu) and short recordings."; warn=1
+elif [ "$mem_mb" -gt 0 ] && [ "$mem_mb" -lt 3800 ]; then
+  say "Note: ${mem_mb} MB memory is tight. Light mode (View menu) switches off the AI quality score (up to 1 GB)."; warn=1
+fi
+if [ "$cores" -lt 4 ]; then
+  say "Note: ${cores} CPU core(s): processing and cutting will be slow."; warn=1
+fi
+case "$model" in
+  *"Raspberry Pi 3"*|*"Raspberry Pi 2"*|*"Raspberry Pi Zero"*|*"Raspberry Pi Model"*)
+    say "WARNING: $model is too light for ViAuTu Studio (memory and speed). It will install, but expect it to be very slow or to freeze."; warn=1 ;;
+  *"Raspberry Pi 4"*)
+    say "Note: $model works but slowly. Use light mode and active cooling."; warn=1 ;;
+esac
+if [ -n "$glibc" ]; then
+  major=${glibc%.*}; minor=${glibc#*.}
+  if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 39 ]; }; then
+    say "WARNING: glibc $glibc is older than 2.39: the app will probably not start. Needed: Ubuntu 24.04+, Debian 13+ or Raspberry Pi OS based on Debian 13."; warn=1
+  fi
+fi
+if [ "$warn" = 1 ]; then
+  say "Installing anyway. Run 'viautu-studio --check' afterwards for a full report."
+fi
+exit 0

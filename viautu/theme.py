@@ -182,6 +182,13 @@ QMenu::indicator:checked {{ background: {ACCENT}; border-radius: 4px; }}
 QMenu::indicator:unchecked {{ background: transparent; }}
 QMenu::right-arrow {{ width: 8px; height: 8px; }}
 QMessageBox {{ background: {BG2}; }}
+QDialog {{ background: {BG2}; }}
+QTextBrowser, QListWidget {{ background: {BG0}; border: 1px solid {BORDER}; border-radius: 10px; padding: 6px;
+    selection-background-color: {ACCENT}; selection-color: #0b0f17; }}
+QListWidget::item {{ padding: 4px 6px; border-radius: 6px; }}
+QListWidget::item:hover {{ background: {BG3}; }}
+QListWidget::item:disabled {{ color: {TEXT_FAINT}; }}
+QTextBrowser a {{ color: {ACCENT}; }}
 """
 
 

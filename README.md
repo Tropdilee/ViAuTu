@@ -27,6 +27,12 @@ the picture untouched. Built for real-world recordings: bodycams, dashcams, phon
   before/after values for loudness, SNR, consonant shortfall, level spread and DNSMOS quality.
 - **Lossless picture.** The video stream is copied, never re-encoded. Only the sound is rebuilt.
 - **Batch processing.** Process a whole folder, each file with its own analysis.
+- **Recording and projects.** Record from a microphone with a live peak meter (clip warning, 20-second history,
+  optional headphone monitoring), and keep a recording or video with its settings and cuts in a `.viautu` project.
+- **Your language.** Dutch and English are built in; View → Language → Install language… adds about 100 more
+  (machine-translated online; only the app's own texts are sent).
+
+What changed in each version: [RELEASE_NOTES.md](RELEASE_NOTES.md), also in the app under Help → Release notes.
 - **Video editing.** Cut out parts, keep only a selection or remove long pauses automatically, on a timeline
   with thumbnails and the waveform. Without cuts the picture is copied untouched.
 - **Mastering and platform loudness.** Tone tilt, multiband compression and warmth; loudness targets for
@@ -51,6 +57,9 @@ models and (except in the .deb) FFmpeg.
 | macOS (Apple Silicon / Intel) | `ViAuTu-Studio-…-macOS-arm64.dmg` / `-x86_64.dmg` | Drag the app to Applications. First start: right-click → *Open* (not notarised) |
 | Debian, Ubuntu, Kali, Mint | `viautu-studio_…_amd64.deb` | `sudo apt install ./viautu-studio_…_amd64.deb` (also installs FFmpeg) |
 | Any Linux | `ViAuTu-Studio-…-x86_64.AppImage` | `chmod +x` the file and run it |
+| Raspberry Pi 4/5 and other 64-bit ARM | `viautu-studio_…_arm64.deb` or `…-aarch64.AppImage` | As above. Needs a 64-bit system based on Debian 13 / Ubuntu 24.04 or newer |
+
+**Which devices run it well, and which have problems:** see [docs/DEVICES.md](docs/DEVICES.md). Every installer runs a system check and warns when a device falls short, but never blocks the installation. Weaker devices can use **View → Light mode**.
 
 Every installer passed the app's built-in self-test before it was published. You can run the same test
 on your machine: `viautu-studio --selftest`. To build the installers yourself, see

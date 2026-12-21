@@ -1413,3 +1413,119 @@ class TimelineView(QWidget):
 
 def _fmt_time(t):
     return f"{int(t // 60)}:{t % 60:05.2f}"
+
+
+# ------------------------------------------------------------------ live level meter
+
+class LevelMeter(QWidget):
+    """Live input meter: RMS bar, peak bar, peak hold, clip light and a 20 s history (dBFS)."""
+
+    FLOOR = -60.0
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(170)
+        self.peak = self.rms = self.FLOOR
+        self.hold, self.hold_time = self.FLOOR, 0.0
+        self.clips = 0
+        self.history = []          # peak per block, newest last
+        self.max_history = 20 * 25
+        self.setToolTip(tr("Klik om de clip-teller te wissen"))
+
+    def push(self, peak, rms, clipped):
+        import time
+        decay = 1.2                                # dB per update: bars fall smoothly
+        self.peak = peak if peak > self.peak else max(peak, self.peak - decay)
+        self.rms = rms if rms > self.rms else max(rms, self.rms - decay)
+        now = time.monotonic()
+        if peak >= self.hold or now - self.hold_time > 1.5:
+            self.hold, self.hold_time = peak, now
+        if clipped:
+            self.clips += 1
+        self.history.append(peak)
+        if len(self.history) > self.max_history:
+            del self.history[: len(self.history) - self.max_history]
+        self.update()
+
+    def reset(self):
+        self.peak = self.rms = self.hold = self.FLOOR
+        self.clips = 0
+        self.history.clear()
+        self.update()
+
+    def mousePressEvent(self, e):
+        self.clips = 0
+        self.update()
+
+    def _x(self, db, r):
+        t = (min(max(db, self.FLOOR), 0.0) - self.FLOOR) / -self.FLOOR
+        return r.left() + t * r.width()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        f = QFont(self.font())
+        f.setPointSizeF(7.5)
+        p.setFont(f)
+        full = QRectF(self.rect()).adjusted(4, 4, -64, -4)
+        bar = QRectF(full.left(), full.top() + 6, full.width(), 30)
+        # zones
+        for lo, hi, col in ((self.FLOOR, -12, T.OK), (-12, -3, T.WARN), (-3, 0, T.BAD)):
+            p.fillRect(QRectF(self._x(lo, bar), bar.top(), self._x(hi, bar) - self._x(lo, bar), bar.height()),
+                       T.qc(col, 28))
+        g = QLinearGradient(bar.topLeft(), bar.topRight())
+        g.setColorAt(0.0, T.qc(T.OK))
+        g.setColorAt(0.8, T.qc(T.OK))
+        g.setColorAt(0.85, T.qc(T.WARN))
+        g.setColorAt(0.95, T.qc(T.BAD))
+        g.setColorAt(1.0, T.qc(T.BAD))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(g))
+        p.setOpacity(0.55)
+        p.drawRect(QRectF(bar.left(), bar.top(), self._x(self.peak, bar) - bar.left(), bar.height()))
+        p.setOpacity(1.0)
+        p.drawRect(QRectF(bar.left(), bar.top() + 6, self._x(self.rms, bar) - bar.left(), bar.height() - 12))
+        x = self._x(self.hold, bar)
+        p.setPen(QPen(T.qc("#ffffff"), 2))
+        p.drawLine(QPointF(x, bar.top() - 3), QPointF(x, bar.bottom() + 3))
+        p.setPen(QPen(T.qc(T.BORDER_HI), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(bar)
+        # scale
+        p.setPen(T.qc(T.TEXT_FAINT))
+        for db in (-60, -48, -36, -24, -18, -12, -6, -3, 0):
+            xx = self._x(db, bar)
+            p.drawLine(QPointF(xx, bar.bottom() + 2), QPointF(xx, bar.bottom() + 6))
+            p.drawText(QRectF(xx - 16, bar.bottom() + 6, 32, 12), Qt.AlignmentFlag.AlignCenter, str(db))
+        # clip light
+        led = QRectF(full.right() + 14, bar.top(), 46, bar.height())
+        on = self.clips > 0
+        p.setPen(QPen(T.qc(T.BAD if on else T.BORDER_HI), 1))
+        p.setBrush(T.qc(T.BAD, 230 if on else 30))
+        p.drawRoundedRect(led, 6, 6)
+        p.setPen(T.qc("#ffffff" if on else T.TEXT_FAINT))
+        f2 = QFont(self.font())
+        f2.setPointSizeF(7.5)
+        f2.setBold(True)
+        p.setFont(f2)
+        p.drawText(led, Qt.AlignmentFlag.AlignCenter, f"CLIP\n{self.clips}" if on else "CLIP")
+        # history: last 20 s of peaks
+        hist = QRectF(full.left(), bar.bottom() + 24, full.width() + 60, self.height() - bar.bottom() - 30)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(T.qc(T.BG1))
+        p.drawRoundedRect(hist, 6, 6)
+        p.setPen(QPen(T.qc(T.WARN, 90), 1, Qt.PenStyle.DashLine))
+        y12 = hist.bottom() - (1 - (-12 / self.FLOOR)) * hist.height()
+        p.drawLine(QPointF(hist.left(), y12), QPointF(hist.right(), y12))
+        if self.history:
+            n = self.max_history
+            step = hist.width() / n
+            x0 = hist.right() - len(self.history) * step
+            for i, v in enumerate(self.history):
+                h = (min(max(v, self.FLOOR), 0) - self.FLOOR) / -self.FLOOR * hist.height()
+                col = T.BAD if v > -3 else T.WARN if v > -12 else T.ACCENT
+                p.fillRect(QRectF(x0 + i * step, hist.bottom() - h, max(step, 1), h), T.qc(col, 200))
+        p.setFont(f)
+        p.setPen(T.qc(T.TEXT_FAINT))
+        p.drawText(hist.adjusted(6, 2, -6, -2), Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft,
+                   tr("laatste 20 s · stippellijn = −12 dBFS"))

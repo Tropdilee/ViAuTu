@@ -32,6 +32,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
+MinVersion=10.0
 ArchitecturesInstallIn64BitMode=x64compatible
 ; Install for all users (admin) or only for the current user, chosen in the wizard
 PrivilegesRequired=lowest
@@ -47,6 +48,10 @@ english.ContextMenu=Add "Open with ViAuTu Studio" to the right-click menu of vid
 dutch.ContextMenu="Openen met ViAuTu Studio" toevoegen aan het rechtsklikmenu van video's
 english.OpenWith=Open with ViAuTu Studio
 dutch.OpenWith=Openen met ViAuTu Studio
+english.LowMemory=This computer has %1 GB of memory. ViAuTu Studio works best with 4 GB or more: the AI quality score and AI tuning use up to 1 GB, and long videos need more. You can switch those off with light mode (View menu).%n%nInstall anyway?
+dutch.LowMemory=Deze computer heeft %1 GB geheugen. ViAuTu Studio werkt het best met 4 GB of meer: de AI-kwaliteitsmeting en AI-afstemming gebruiken tot 1 GB, en lange video's meer. Met de lichte modus (menu Beeld) zet je die uit.%n%nToch installeren?
+english.FewCores=This computer has %1 processor core(s). Processing and cutting will be slow.%n%nInstall anyway?
+dutch.FewCores=Deze computer heeft %1 processorkern(en). Verwerken en knippen gaan traag.%n%nToch installeren?
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -68,3 +73,41 @@ Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\video\shell\ViAuTuSt
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ System check before installing: warns about low memory or few cores, never blocks. }
+type
+  TMemoryStatusEx = record
+    dwLength: DWORD;
+    dwMemoryLoad: DWORD;
+    ullTotalPhys: Int64;
+    ullAvailPhys: Int64;
+    ullTotalPageFile: Int64;
+    ullAvailPageFile: Int64;
+    ullTotalVirtual: Int64;
+    ullAvailVirtual: Int64;
+    ullAvailExtendedVirtual: Int64;
+  end;
+
+function GlobalMemoryStatusEx(var lpBuffer: TMemoryStatusEx): BOOL;
+  external 'GlobalMemoryStatusEx@kernel32.dll stdcall';
+
+function InitializeSetup(): Boolean;
+var
+  Mem: TMemoryStatusEx;
+  GB, Cores: Integer;
+begin
+  Result := True;
+  if WizardSilent() then
+    Exit;
+  Mem.dwLength := SizeOf(Mem);
+  if GlobalMemoryStatusEx(Mem) then
+  begin
+    GB := Round(Mem.ullTotalPhys / 1073741824.0);
+    if GB < 4 then
+      Result := MsgBox(FmtMessage(CustomMessage('LowMemory'), [IntToStr(GB)]), mbConfirmation, MB_YESNO) = IDYES;
+  end;
+  Cores := StrToIntDef(GetEnv('NUMBER_OF_PROCESSORS'), 4);
+  if Result and (Cores < 4) then
+    Result := MsgBox(FmtMessage(CustomMessage('FewCores'), [IntToStr(Cores)]), mbConfirmation, MB_YESNO) = IDYES;
+end;
