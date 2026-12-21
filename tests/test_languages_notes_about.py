@@ -52,6 +52,7 @@ def test_partial_install_resumes(locales):
         if len(calls) > 50:
             raise li.TranslationError("daily limit")
         return "x " + english
+    ok_calls = 50
     complete, err = install("de", flaky)
     assert not complete and "daily limit" in err
     i18n.refresh()
@@ -60,7 +61,8 @@ def test_partial_install_resumes(locales):
     calls.clear()
     assert install("de", fake_translate) == (True, "")
     data = json.loads((locales / "de.json").read_text(encoding="utf-8"))
-    assert sum(v.startswith("x ") for v in data["texts"].values()) >= 40   # earlier work was kept
+    kept = {v for v in data["texts"].values() if v.startswith("x ")}
+    assert len(kept) == ok_calls                                     # every finished translation was kept
 
 
 def test_structure_is_protected(monkeypatch):

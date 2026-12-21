@@ -254,6 +254,10 @@ class LanguageDownloadWorker(QThread):
                         error = str(e)
                         break
                     self.progress.emit(len(set(done) & set(sources.values())), total)
+                # Requests that finished after the first error (or the cancel) still count.
+                for fut, english in futures.items():
+                    if fut.done() and not fut.cancelled() and fut.exception() is None:
+                        done[english] = fut.result()
         except Exception as e:
             error = str(e)
         data = build_language(self.code, self.name, self.english_name, done, sources)
