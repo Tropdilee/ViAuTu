@@ -1,11 +1,15 @@
 ; Inno Setup 6 script for ViAuTu Studio. Built by packaging/build.py:
-;   ISCC /DAppVersion=3.0.0 /DSourceDir=<pyinstaller folder> /DOutputDir=<dist> viautu.iss
+;   ISCC /DAppVersion=3.0.0 /DArch=x64 /DSourceDir=<pyinstaller folder> /DOutputDir=<dist> viautu.iss
+; Arch is x64 (Intel/AMD, also runs emulated on ARM) or arm64 (native for Windows on ARM: Snapdragon, Surface).
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\dist\pyinstaller\ViAuTu Studio"
+#endif
+#ifndef Arch
+  #define Arch "x64"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\..\dist"
@@ -27,13 +31,18 @@ UninstallDisplayName={#AppName}
 LicenseFile=..\..\LICENSE
 SetupIconFile=..\icons\viautu-studio.ico
 OutputDir={#OutputDir}
-OutputBaseFilename=ViAuTu-Studio-{#AppVersion}-Windows-x64-Setup
+OutputBaseFilename=ViAuTu-Studio-{#AppVersion}-Windows-{#Arch}-Setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesAllowed=x64compatible
-MinVersion=10.0
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
+MinVersion=10.0
 ; Install for all users (admin) or only for the current user, chosen in the wizard
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -50,6 +59,8 @@ english.OpenWith=Open with ViAuTu Studio
 dutch.OpenWith=Openen met ViAuTu Studio
 english.LowMemory=This computer has %1 GB of memory. ViAuTu Studio works best with 4 GB or more: the AI quality score and AI tuning use up to 1 GB, and long videos need more. You can switch those off with light mode (View menu).%n%nInstall anyway?
 dutch.LowMemory=Deze computer heeft %1 GB geheugen. ViAuTu Studio werkt het best met 4 GB of meer: de AI-kwaliteitsmeting en AI-afstemming gebruiken tot 1 GB, en lange video's meer. Met de lichte modus (menu Beeld) zet je die uit.%n%nToch installeren?
+english.UseArm64=This PC has an ARM processor (for example Snapdragon). There is a native ARM64 version of ViAuTu Studio that runs faster: ViAuTu-Studio-{#AppVersion}-Windows-arm64-Setup.exe.%n%nInstall this x64 version anyway? It works through Windows' emulation, but slower.
+dutch.UseArm64=Deze pc heeft een ARM-processor (bijvoorbeeld Snapdragon). Er is een eigen ARM64-versie van ViAuTu Studio die sneller is: ViAuTu-Studio-{#AppVersion}-Windows-arm64-Setup.exe.%n%nToch deze x64-versie installeren? Die werkt via de emulatie van Windows, maar trager.
 english.FewCores=This computer has %1 processor core(s). Processing and cutting will be slow.%n%nInstall anyway?
 dutch.FewCores=Deze computer heeft %1 processorkern(en). Verwerken en knippen gaan traag.%n%nToch installeren?
 
@@ -100,6 +111,14 @@ begin
   Result := True;
   if WizardSilent() then
     Exit;
+#if Arch == "x64"
+  if IsArm64() then
+    if MsgBox(CustomMessage('UseArm64'), mbConfirmation, MB_YESNO) = IDNO then
+    begin
+      Result := False;
+      Exit;
+    end;
+#endif
   Mem.dwLength := SizeOf(Mem);
   if GlobalMemoryStatusEx(Mem) then
   begin

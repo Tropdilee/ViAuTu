@@ -72,6 +72,64 @@ def _ram_gb():
     return 0.0
 
 
+# ARM chips (from /proc/device-tree/compatible) with what to expect. The speed test and the memory check
+# measure the real device; this adds a description. Level: ok = runs well, warn = runs slowly, bad = too light.
+ARM_CHIPS = [
+    # (pattern in "compatible", level, chip and typical devices)
+    (r"brcm,bcm2712", "ok", "Broadcom BCM2712 (Raspberry Pi 5, Pi 500, CM5)"),
+    (r"rockchip,rk3588", "ok", "Rockchip RK3588 (Orange Pi 5, Radxa Rock 5, Khadas Edge 2, Turing RK1)"),
+    (r"nvidia,tegra234", "ok", "NVIDIA Jetson Orin"),
+    (r"qcom,x1e|qcom,x1p", "ok", "Qualcomm Snapdragon X (Windows-on-ARM laptops running Linux)"),
+    (r"qcom,sc8280xp", "ok", "Qualcomm Snapdragon 8cx Gen 3 (Lenovo ThinkPad X13s)"),
+    (r"apple,t8103|apple,t8112|apple,t60\d\d", "ok", "Apple M1/M2 (Asahi Linux)"),
+    (r"mediatek,mt8195|mediatek,mt8188", "ok", "MediaTek Kompanio 1200/838 (ARM Chromebooks)"),
+    (r"brcm,bcm2711", "warn", "Broadcom BCM2711 (Raspberry Pi 4, Pi 400, CM4)"),
+    (r"rockchip,rk3399", "warn", "Rockchip RK3399 (Pinebook Pro, Rock Pi 4, NanoPi M4)"),
+    (r"rockchip,rk356[68]", "warn", "Rockchip RK3566/RK3568 (Pine64 Quartz64, Radxa Zero 3, Orange Pi 3B)"),
+    (r"amlogic,s922x|amlogic,a311d", "warn", "Amlogic S922X/A311D (Odroid N2, Khadas VIM3)"),
+    (r"amlogic,s905|amlogic,sm1|amlogic,g12", "warn", "Amlogic S905 (Odroid C4, Libre Computer, TV boxes)"),
+    (r"allwinner,sun50i", "warn", "Allwinner H6/H616/H618/A64 (Orange Pi Zero 2/3, Pine A64, PinePhone)"),
+    (r"nvidia,tegra210", "warn", "NVIDIA Jetson Nano (Tegra X1)"),
+    (r"mediatek,mt8183|mediatek,mt8186|qcom,sc7180", "warn", "older ARM Chromebook chip"),
+    (r"fsl,imx8|nxp,imx8", "warn", "NXP i.MX 8"),
+    (r"brcm,bcm2837|brcm,bcm2710|brcm,bcm2836|brcm,bcm2835", "bad",
+     "Broadcom BCM2837/2836/2835 (Raspberry Pi 3, Pi 2, Zero, Zero 2 W)"),
+]
+
+
+def arm_chip(path="/proc/device-tree/compatible"):
+    """(level, description) of a known ARM chip, or None."""
+    try:
+        compatible = Path(path).read_bytes().decode(errors="replace").lower()
+    except OSError:
+        return None
+    for pattern, level, name in ARM_CHIPS:
+        if re.search(pattern, compatible):
+            return level, name
+    return None
+
+
+def native_arch_if_emulated():
+    """'arm64' when this x86-64 app runs emulated on an ARM computer (Windows on ARM, Rosetta on a Mac)."""
+    machine = platform.machine().lower()
+    if machine not in ("x86_64", "amd64"):
+        return None
+    if sys.platform == "darwin":
+        out = subprocess.run(["sysctl", "-n", "sysctl.proc_translated"], capture_output=True, text=True).stdout
+        return "arm64" if out.strip() == "1" else None
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            process, native = wintypes.USHORT(), wintypes.USHORT()
+            k32 = ctypes.windll.kernel32
+            if k32.IsWow64Process2(k32.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)):
+                return "arm64" if native.value == 0xAA64 else None
+        except (AttributeError, OSError):
+            return None
+    return None
+
+
 def device_name():
     for p in ("/proc/device-tree/model", "/sys/firmware/devicetree/base/model"):
         try:
@@ -202,19 +260,36 @@ def run(bench=True):
     except OSError:
         pass
 
-    if "raspberry pi" in r.device.lower():
+    if native_arch_if_emulated() == "arm64":
+        if sys.platform == "darwin":
+            detail = tr("Deze Mac heeft een Apple-chip, maar de Intel-versie draait via Rosetta en is trager. "
+                        "Installeer ViAuTu-Studio-…-macOS-arm64.dmg.")
+        else:
+            detail = tr("Deze pc heeft een ARM-processor, maar de x64-versie draait via emulatie en is trager. "
+                        "Installeer ViAuTu-Studio-…-Windows-arm64-Setup.exe.")
+        r.checks.append(Check("warn", tr("Verkeerde versie voor deze processor"), detail))
+
+    chip = arm_chip()
+    if chip:
+        level, name = chip
+        if level == "bad":
+            r.light_mode = True
+        detail = {"ok": tr("Geschikt; AI-afstemming duurt enkele minuten."),
+                  "warn": tr("Werkt, maar traag. Gebruik bij voorkeur de lichte modus en een actieve koeling."),
+                  "bad": tr("Te licht voor ViAuTu Studio: te weinig geheugen en rekenkracht. Je kunt het proberen "
+                            "met de lichte modus, maar verwacht vastlopers.")}[level]
+        r.checks.append(Check(level, name, detail))
+    elif "raspberry pi" in r.device.lower():      # older kernels without a chip name
         m = re.search(r"raspberry pi (\d+)", r.device.lower())
         model = int(m.group(1)) if m else 0
-        if model and model < 4:
+        level = "bad" if model and model < 4 else "warn" if model == 4 else "ok"
+        if level == "bad":
             r.light_mode = True
-            r.checks.append(Check("bad", r.device, tr("Te licht voor ViAuTu Studio: te weinig geheugen en rekenkracht. "
-                                                     "Je kunt het proberen met de lichte modus, maar verwacht "
-                                                     "vastlopers.")))
-        elif model == 4:
-            r.checks.append(Check("warn", r.device, tr("Werkt, maar traag. Gebruik bij voorkeur de lichte modus en "
-                                                      "een actieve koeling.")))
-        else:
-            r.checks.append(Check("ok", r.device, tr("Geschikt; AI-afstemming duurt enkele minuten.")))
+        r.checks.append(Check(level, r.device, {
+            "ok": tr("Geschikt; AI-afstemming duurt enkele minuten."),
+            "warn": tr("Werkt, maar traag. Gebruik bij voorkeur de lichte modus en een actieve koeling."),
+            "bad": tr("Te licht voor ViAuTu Studio: te weinig geheugen en rekenkracht. Je kunt het proberen met de "
+                      "lichte modus, maar verwacht vastlopers.")}[level]))
     return r
 
 

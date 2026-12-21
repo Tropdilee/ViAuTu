@@ -9,6 +9,7 @@ mem_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null)
 mem_mb=$(( ${mem_kb:-0} / 1024 ))
 cores=$(nproc 2>/dev/null || echo 1)
 model=""; [ -r /proc/device-tree/model ] && model=$(tr -d '\0' < /proc/device-tree/model)
+chip=""; [ -r /proc/device-tree/compatible ] && chip=$(tr '\0' ' ' < /proc/device-tree/compatible)
 glibc=$(ldd --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+$')
 
 if [ "$mem_mb" -gt 0 ] && [ "$mem_mb" -lt 1800 ]; then
@@ -19,11 +20,13 @@ fi
 if [ "$cores" -lt 4 ]; then
   say "Note: ${cores} CPU core(s): processing and cutting will be slow."; warn=1
 fi
-case "$model" in
-  *"Raspberry Pi 3"*|*"Raspberry Pi 2"*|*"Raspberry Pi Zero"*|*"Raspberry Pi Model"*)
-    say "WARNING: $model is too light for ViAuTu Studio (memory and speed). It will install, but expect it to be very slow or to freeze."; warn=1 ;;
-  *"Raspberry Pi 4"*)
-    say "Note: $model works but slowly. Use light mode and active cooling."; warn=1 ;;
+# ARM boards and laptops: the chip name says more than the board name (same list as viautu/syscheck.py)
+name=${model:-this device}
+case "$model $chip" in
+  *"Raspberry Pi 3"*|*"Raspberry Pi 2"*|*"Raspberry Pi Zero"*|*"Raspberry Pi Model"*|*bcm2837*|*bcm2710*|*bcm2836*|*bcm2835*)
+    say "WARNING: $name is too light for ViAuTu Studio (memory and speed). It will install, but expect it to be very slow or to freeze."; warn=1 ;;
+  *"Raspberry Pi 4"*|*bcm2711*|*rk3399*|*rk3566*|*rk3568*|*s922x*|*a311d*|*amlogic*|*sun50i*|*tegra210*|*mt8183*|*mt8186*|*sc7180*|*imx8*)
+    say "Note: $name works, but slowly. Use light mode (View menu) and, on a board, active cooling."; warn=1 ;;
 esac
 if [ -n "$glibc" ]; then
   major=${glibc%.*}; minor=${glibc#*.}

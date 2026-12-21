@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Downloads static FFmpeg + ffprobe builds to bundle with the installers.
 
-  Windows / Linux x86_64 / Linux ARM64: BtbN/FFmpeg-Builds, newest release branch, GPL ("latest" release)
+  Windows x64/ARM64, Linux x86_64/ARM64: BtbN/FFmpeg-Builds, newest release branch, GPL ("latest" release)
   macOS arm64 / x86_64:   ffmpeg.martin-riedl.de, latest release
 
 Usage: python packaging/fetch_ffmpeg.py [target_dir]     (default: packaging/build/ffmpeg)
@@ -90,7 +90,7 @@ def fetch(target=DEFAULT_TARGET):
     system, machine = platform.system(), platform.machine().lower()
 
     if system == "Windows":
-        url, name = _btbn_asset("win64", ".zip")
+        url, name = _btbn_asset("winarm64" if machine in ("arm64", "aarch64") else "win64", ".zip")
         print(f"FFmpeg: {name}")
         files = _extract_members(_get(url), "zip", {"ffmpeg.exe", "ffprobe.exe"}, target)
     elif system == "Linux" and machine in ("x86_64", "amd64", "aarch64", "arm64"):

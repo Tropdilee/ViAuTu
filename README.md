@@ -53,11 +53,12 @@ models and (except in the .deb) FFmpeg.
 
 | System | File | How |
 |---|---|---|
-| Windows 10/11 | `ViAuTu-Studio-…-Windows-x64-Setup.exe` | Run it. SmartScreen: *More info → Run anyway* (the installer is not code-signed) |
-| macOS (Apple Silicon / Intel) | `ViAuTu-Studio-…-macOS-arm64.dmg` / `-x86_64.dmg` | Drag the app to Applications. First start: right-click → *Open* (not notarised) |
+| Windows 10/11 (Intel/AMD) | `ViAuTu-Studio-…-Windows-x64-Setup.exe` | Run it. SmartScreen: *More info → Run anyway* (the installer is not code-signed) |
+| Windows 11 on ARM (Snapdragon, Surface) | `ViAuTu-Studio-…-Windows-arm64-Setup.exe` | As above |
+| macOS (Apple chip / Intel) | `ViAuTu-Studio-…-macOS-arm64.dmg` / `-x86_64.dmg` | Drag the app to Applications. First start: right-click → *Open* (not notarised) |
 | Debian, Ubuntu, Kali, Mint | `viautu-studio_…_amd64.deb` | `sudo apt install ./viautu-studio_…_amd64.deb` (also installs FFmpeg) |
 | Any Linux | `ViAuTu-Studio-…-x86_64.AppImage` | `chmod +x` the file and run it |
-| Raspberry Pi 4/5 and other 64-bit ARM | `viautu-studio_…_arm64.deb` or `…-aarch64.AppImage` | As above. Needs a 64-bit system based on Debian 13 / Ubuntu 24.04 or newer |
+| Linux on 64-bit ARM: Raspberry Pi 4/5, RK3588 and other ARM boards, Jetson, ARM laptops and servers | `viautu-studio_…_arm64.deb` or `…-aarch64.AppImage` | As above. Needs a 64-bit system with glibc 2.39+ (Debian 13 / Ubuntu 24.04 or newer) |
 
 **Which devices run it well, and which have problems:** see [docs/DEVICES.md](docs/DEVICES.md). Every installer runs a system check and warns when a device falls short, but never blocks the installation. Weaker devices can use **View → Light mode**.
 

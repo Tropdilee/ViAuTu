@@ -3,7 +3,7 @@
 
   Linux:   dist/viautu-studio_<version>_<amd64|arm64>.deb (Debian, Ubuntu, Kali, Raspberry Pi OS; system FFmpeg)
            dist/ViAuTu-Studio-<version>-<x86_64|aarch64>.AppImage (any distribution; FFmpeg included)
-  Windows: dist/ViAuTu-Studio-<version>-Windows-x64-Setup.exe (Inno Setup 6; FFmpeg included)
+  Windows: dist/ViAuTu-Studio-<version>-Windows-x64-Setup.exe or -arm64-Setup.exe (Inno Setup 6; FFmpeg included)
   macOS:   dist/ViAuTu-Studio-<version>-macOS-<arch>.dmg       (FFmpeg included)
 
 Every build is checked with the app's own self-test (`--selftest`) before it is packaged.
@@ -216,9 +216,10 @@ def build_windows():
     pyinstaller(ffmpeg)
     app_dir = PYI_DIST / "ViAuTu Studio"
     selftest(app_dir / "ViAuTu Studio.exe")
-    run([find_iscc(), f"/DAppVersion={VERSION}", f"/DSourceDir={app_dir}", f"/DOutputDir={DIST}",
+    arch = "arm64" if ARM else "x64"          # native Windows on ARM needs an ARM64 Python
+    run([find_iscc(), f"/DAppVersion={VERSION}", f"/DArch={arch}", f"/DSourceDir={app_dir}", f"/DOutputDir={DIST}",
          ROOT / "packaging" / "windows" / "viautu.iss"])
-    return [DIST / f"ViAuTu-Studio-{VERSION}-Windows-x64-Setup.exe"]
+    return [DIST / f"ViAuTu-Studio-{VERSION}-Windows-{arch}-Setup.exe"]
 
 
 # ---------------------------------------------------------------- macOS

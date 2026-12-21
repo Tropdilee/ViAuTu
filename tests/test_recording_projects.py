@@ -105,3 +105,45 @@ def test_record_page_builds(qapp):
     assert w.stage_stack.currentIndex() == 2 and w.cmb_input.count() >= 1
     w.set_stage_page(0)
     w.close()
+
+
+@pytest.mark.parametrize("compatible, level", [
+    (b"raspberrypi,5-model-b\0brcm,bcm2712\0", "ok"),
+    (b"radxa,rock-5b\0rockchip,rk3588\0", "ok"),
+    (b"pine64,pinebook-pro\0rockchip,rk3399\0", "warn"),
+    (b"xunlong,orangepi-zero3\0allwinner,sun50i-h618\0", "warn"),
+    (b"raspberrypi,3-model-b\0brcm,bcm2837\0", "bad"),
+])
+def test_arm_chips(tmp_path, compatible, level):
+    f = tmp_path / "compatible"
+    f.write_bytes(compatible)
+    assert syscheck.arm_chip(f)[0] == level
+    assert syscheck.arm_chip(tmp_path / "missing") is None
+
+
+def run_preinst(tmp_path, model, compatible, mem_kb=8000000):
+    (tmp_path / "model").write_bytes(model + b"\0")
+    (tmp_path / "compatible").write_bytes(compatible)
+    (tmp_path / "meminfo").write_text(f"MemTotal:       {mem_kb} kB\n")
+    script = (ROOT / "packaging/linux/preinst").read_text()
+    for real, fake in (("/proc/device-tree/model", "model"), ("/proc/device-tree/compatible", "compatible"),
+                       ("/proc/meminfo", "meminfo")):
+        script = script.replace(real, str(tmp_path / fake))
+    return subprocess.run(["sh", "-c", script, "preinst", "install"], capture_output=True, text=True)
+
+
+def test_preinst_arm_boards(tmp_path):
+    slow = run_preinst(tmp_path, b"Pine64 Pinebook Pro", b"pine64,pinebook-pro\0rockchip,rk3399\0")
+    assert slow.returncode == 0 and "works, but slowly" in slow.stderr
+    good = run_preinst(tmp_path, b"Raspberry Pi 5 Model B Rev 1.0", b"raspberrypi,5-model-b\0brcm,bcm2712\0")
+    assert good.returncode == 0 and "slowly" not in good.stderr and "too light" not in good.stderr
+
+
+def test_emulated_x64_on_arm_mac(monkeypatch):
+    monkeypatch.setattr(syscheck.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(syscheck.sys, "platform", "darwin")
+    monkeypatch.setattr(syscheck.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout="1\n", stderr=""))
+    assert syscheck.native_arch_if_emulated() == "arm64"
+    monkeypatch.setattr(syscheck.platform, "machine", lambda: "arm64")
+    assert syscheck.native_arch_if_emulated() is None

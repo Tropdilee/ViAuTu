@@ -39,8 +39,13 @@ sections you don't need. The heading must stay "## <version> – <YYYY-MM-DD>"; 
   It only warns: you can always install.
 - **Light mode** (View menu) for weaker devices: switches off the AI quality score and AI tuning, which
   saves up to 1 GB of memory.
-- **Linux ARM64** installers (.deb and AppImage) for Raspberry Pi 4/5 and other 64-bit ARM computers.
-- **Device list** in `docs/DEVICES.md`: which devices run well, which have problems, and why.
+- **ARM64 on every system:** a native **Windows on ARM** installer (Snapdragon X and 8cx laptops, Surface),
+  and **Linux ARM64** .deb and AppImage for Raspberry Pi 4/5, RK3588 and other ARM boards, Jetson Orin, ARM
+  laptops and ARM servers. Macs with an Apple chip already had their own version.
+- The system check recognises common ARM chips (Raspberry Pi, Rockchip, Amlogic, Allwinner, Jetson,
+  Snapdragon, MediaTek) and warns when the x64 or Intel version runs emulated on an ARM computer.
+- **Device list** in `docs/DEVICES.md`: which installer for which processor, and which ARM and x86 devices
+  run well, have problems or are not suitable, and why.
 - **Release notes** in the Help menu, from this file.
 - **About ViAuTu Studio** now describes every feature, shows the version of the app, Python, Qt and
   FFmpeg, and links to the project page.

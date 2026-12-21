@@ -70,7 +70,7 @@ def feature_groups():
         (tr("App"), [
             tr("Nederlands en Engels ingebouwd; andere talen te installeren via het menu Beeld"),
             tr("Systeemcontrole bij de eerste start en vóór de installatie"),
-            tr("Installatieprogramma's voor Windows, macOS en Linux, ook voor ARM64 (Raspberry Pi 4/5)"),
+            tr("Installatieprogramma's voor Windows, macOS en Linux, voor Intel/AMD en voor ARM64"),
             tr("Werkt helemaal op je eigen computer: je bestanden gaan nergens heen"),
         ]),
     ]

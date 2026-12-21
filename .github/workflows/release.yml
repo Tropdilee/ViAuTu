@@ -17,10 +17,14 @@ jobs:
         include:
           - name: Linux (.deb + AppImage)
             os: ubuntu-24.04          # the app needs FFmpeg 6.1+; 22.04 ships 4.4
-          - name: Linux ARM64 (.deb + AppImage, Raspberry Pi 4/5)
+          - name: Linux ARM64 (.deb + AppImage; Raspberry Pi, ARM boards, ARM laptops, ARM servers)
             os: ubuntu-24.04-arm
-          - name: Windows (setup.exe)
+          - name: Windows x64 (setup.exe)
             os: windows-latest
+            arch: x64
+          - name: Windows ARM64 (setup.exe; Snapdragon, Surface and other Windows on ARM)
+            os: windows-11-arm
+            arch: arm64
           - name: macOS Apple Silicon (.dmg)
             os: macos-15
           - name: macOS Intel (.dmg)
@@ -31,6 +35,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          architecture: ${{ matrix.arch }}   # empty = the runner's own; arm64 = native Windows on ARM
           cache: pip
 
       - name: Linux packages (FFmpeg for the self-test, Qt libraries to bundle, dpkg)
@@ -43,7 +48,15 @@ jobs:
 
       - name: Inno Setup
         if: runner.os == 'Windows'
-        run: choco install innosetup --no-progress -y
+        shell: pwsh
+        run: |
+          if (Get-Command choco -ErrorAction SilentlyContinue) {
+            choco install innosetup --no-progress -y
+          } else {   # the Windows ARM image may come without Chocolatey
+            Invoke-WebRequest https://jrsoftware.org/download.php/is.exe -OutFile "$env:RUNNER_TEMP\is.exe"
+            Start-Process "$env:RUNNER_TEMP\is.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait
+          }
+          python -c "import platform, struct; print('Python', platform.machine(), struct.calcsize('P') * 8, 'bit')"
 
       - name: Python packages
         run: pip install -r requirements.txt -r requirements-build.txt

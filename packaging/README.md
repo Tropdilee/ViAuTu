@@ -2,14 +2,18 @@
 
 | Platform | Output | FFmpeg |
 |---|---|---|
-| Linux | `dist/viautu-studio_<version>_amd64.deb` (Debian, Ubuntu, Kali, Mint) | system package (dependency) |
-| Linux | `dist/ViAuTu-Studio-<version>-x86_64.AppImage` (any distribution) | bundled |
-| Windows | `dist/ViAuTu-Studio-<version>-Windows-x64-Setup.exe` | bundled |
+| Linux | `dist/viautu-studio_<version>_<amd64|arm64>.deb` (Debian, Ubuntu, Kali, Mint, Raspberry Pi OS) | system package (dependency) |
+| Linux | `dist/ViAuTu-Studio-<version>-<x86_64|aarch64>.AppImage` (any distribution) | bundled |
+| Windows | `dist/ViAuTu-Studio-<version>-Windows-<x64|arm64>-Setup.exe` | bundled |
+
+The processor of the build machine decides the version: on an ARM64 machine (and with an ARM64 Python on
+Windows) the ARM64 installers are built.
 | macOS | `dist/ViAuTu-Studio-<version>-macOS-<arm64|x86_64>.dmg` | bundled |
 
 ## Automatically (GitHub Actions)
 
-`.github/workflows/release.yml` builds all of them on GitHub's Linux, Windows and macOS machines.
+`.github/workflows/release.yml` builds all of them on GitHub's Linux, Windows and macOS machines, for Intel/AMD and for ARM64
+(`ubuntu-24.04-arm`, `windows-11-arm`, `macos-15`).
 It runs when you push a version tag, or when you start the workflow by hand ("Run workflow" on the Actions tab):
 
 ```bash
