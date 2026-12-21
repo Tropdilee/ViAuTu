@@ -1,12 +1,34 @@
 # ViAuTu Studio
 
 **Make speech in videos intelligible.** ViAuTu Studio analyses the audio of a video, works out *why*
-the voices are hard to understand, chooses the settings to fix it, and rebuilds the soundtrack while copying
-the picture untouched. Built for real-world recordings: bodycams, dashcams, phones, meetings and interviews.
+the voices are hard to understand, chooses the settings to fix it, and rebuilds the soundtrack. Built for
+real-world recordings: bodycams, dashcams, phones, meetings and interviews. It can also record, cut video,
+transcribe and process whole folders, all on your own computer.
 
-[Nederlandse versie](README.nl.md) · License: GPL-3.0-or-later · Python 3.10+ · Linux, Windows, macOS
+[Nederlandse versie](README.nl.md) · License: GPL-3.0-or-later · Windows, macOS, Linux · Intel/AMD and ARM64 ·
+**[Download the latest version](https://github.com/Tropdilee/ViAuTu/releases/latest)**
 
-![ViAuTu Studio](docs/screenshot_en.png)
+![ViAuTu Studio: analysis, spectrum and EQ, findings](docs/screenshot_en.png)
+
+## New in 3.2
+
+- **Record** from a microphone with a live peak meter: peak hold, a CLIP light, 20 seconds of history and
+  headphone monitoring. The recording opens for analysis when you stop.
+- **Projects** (`.viautu`) keep a video or recording together with its settings, cuts and recordings.
+- **Every language:** Dutch and English are built in, and View → Language → Install language… adds about 100
+  more.
+- **ARM64 everywhere:** native installers for Windows on ARM (Snapdragon, Surface), Macs with an Apple chip, and
+  Linux on Raspberry Pi 4/5, ARM boards, ARM laptops and ARM servers.
+- **System check** before installing and on first start, with a light mode for slower computers. Which
+  devices run it well: [docs/DEVICES.md](docs/DEVICES.md).
+- **Release notes and an About window** in the Help menu that describe every feature.
+
+<p align="center">
+  <img src="docs/screenshot_record_en.png" width="49%" alt="Record view with live peak meter">
+  <img src="docs/screenshot_editor_en.png" width="49%" alt="Video editing: timeline with a cut">
+</p>
+
+What changed in each version: [RELEASE_NOTES.md](RELEASE_NOTES.md), also in the app under Help → Release notes.
 
 ## What it does
 
@@ -20,29 +42,33 @@ the picture untouched. Built for real-world recordings: bodycams, dashcams, phon
   [DNSMOS](viautu/models/README.md) speech-quality model rate them, then keeps the winner.
 - **A professional audio chain**, every stage switchable and adjustable:
   input gain → declipper/declicker → low cut and hum notches → noise reduction (spectral FFT, neural RNNoise or both) →
-  expander → 4-band EQ → peak limiter → compressor → leveler → de-esser/exciter → two-pass loudness normalisation.
-- **Interactive spectrum and EQ.** Drag the EQ nodes on top of the measured speech spectrum, next to the
-  reference speech spectrum and the predicted result.
-- **A/B preview.** Switch between original and processed without a gap, at matched loudness. Meters show the
-  before/after values for loudness, SNR, consonant shortfall, level spread and DNSMOS quality.
-- **Lossless picture.** The video stream is copied, never re-encoded. Only the sound is rebuilt.
-- **Batch processing.** Process a whole folder, each file with its own analysis.
-- **Recording and projects.** Record from a microphone with a live peak meter (clip warning, 20-second history,
-  optional headphone monitoring), and keep a recording or video with its settings and cuts in a `.viautu` project.
-- **Your language.** Dutch and English are built in; View → Language → Install language… adds about 100 more
-  (machine-translated online; only the app's own texts are sent).
-
-What changed in each version: [RELEASE_NOTES.md](RELEASE_NOTES.md), also in the app under Help → Release notes.
-- **Video editing.** Cut out parts, keep only a selection or remove long pauses automatically, on a timeline
-  with thumbnails and the waveform. Without cuts the picture is copied untouched.
-- **Mastering and platform loudness.** Tone tilt, multiband compression and warmth; loudness targets for
-  YouTube, podcasts, TV and streaming.
+  expander → 4-band EQ → peak limiter → compressor → leveler → de-esser/exciter → mastering → two-pass loudness
+  normalisation.
 - **Noise print.** The noise reduction learns the background from a pause in your recording, and a noise
   monitor lets you hear exactly what it removes.
+- **Interactive spectrum and EQ.** Drag the EQ nodes on top of the measured speech spectrum, next to the
+  reference speech spectrum and the predicted and measured result. Zoom, and switch layers on and off.
+- **A/B preview.** Switch between original and processed without a gap, at matched loudness. Meters show the
+  before/after values for loudness, SNR, consonant shortfall, level spread and DNSMOS quality.
+- **Mastering and platform loudness.** Tone tilt, multiband compression and warmth; loudness targets for
+  YouTube, podcasts, TV and streaming.
+- **Video editing.** Cut out parts, keep only a selection or remove long pauses automatically, on a timeline
+  with thumbnails and the waveform.
+- **Picture untouched when possible.** Without cuts the video stream is copied, never re-encoded; only the
+  sound is rebuilt. With cuts the picture is re-encoded (H.264 or H.265) so the cuts are exact.
+- **Recording and projects.** Record from a microphone with a live level meter, and keep a recording or video
+  with its settings and cuts in a `.viautu` project.
 - **Transcription.** Whisper (faster-whisper) produces a text file and SRT subtitles.
-- **Dutch and English interface**, switchable live from *View → Taal / Language*.
+- **Batch processing.** Process a whole folder, each file with its own analysis.
+- **Your language.** Dutch and English are built in and switch live; about 100 more can be installed
+  (machine-translated online; only the app's own texts are sent).
+- **Private.** Everything runs on your own computer; your files go nowhere.
 
-<p align="center"><img src="docs/screenshot_chain_en.png" width="49%"> <img src="docs/menu_audio_en.png" width="20%"></p>
+<p align="center">
+  <img src="docs/screenshot_chain_en.png" width="49%" alt="The audio chain">
+  <img src="docs/about_features_en.png" width="35%" alt="About ViAuTu Studio: features">
+  <img src="docs/menu_audio_en.png" width="14%" alt="Audio menu">
+</p>
 
 ## Installation
 

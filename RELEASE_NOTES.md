@@ -5,6 +5,8 @@ Every version of ViAuTu Studio, newest first. The app shows this file in **Help 
 <!--
 How to add a version: copy the block below to the top (under this comment), fill it in and remove the
 sections you don't need. The heading must stay "## <version> – <YYYY-MM-DD>"; the app reads it.
+Changes that are not released yet go under "## Unreleased – next version" at the top; rename that heading
+to the version and date when you release.
 
 ## 3.3.0 – 2027-01-31
 
@@ -17,6 +19,13 @@ sections you don't need. The heading must stay "## <version> – <YYYY-MM-DD>"; 
 ### Fixed
 - …
 -->
+
+## Unreleased – next version
+
+### Improved
+- The Record view shows the recordings folder with `~` for your home folder, and the live meter's history
+  grows with the window.
+- README: new screenshots of every view (made with `tools/screenshots.py`) and a "New in 3.2" section.
 
 ## 3.2.0 – 2026-12-21
 

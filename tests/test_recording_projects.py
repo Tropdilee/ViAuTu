@@ -147,3 +147,9 @@ def test_emulated_x64_on_arm_mac(monkeypatch):
     assert syscheck.native_arch_if_emulated() == "arm64"
     monkeypatch.setattr(syscheck.platform, "machine", lambda: "arm64")
     assert syscheck.native_arch_if_emulated() is None
+
+
+def test_short_path_hides_home():
+    from viautu.app import short_path
+    assert short_path(Path.home() / "ViAuTu" / "opnames") == str(Path("~") / "ViAuTu" / "opnames")
+    assert short_path("/tmp/x") == str(Path("/tmp/x"))

@@ -82,7 +82,7 @@ def test_structure_is_protected(monkeypatch):
 
 def test_release_notes_file():
     from viautu import __version__
-    sections = release_notes.load_sections()
+    sections = [s for s in release_notes.load_sections() if s[0] != "Unreleased"]
     assert sections[0][0] == __version__, "add the current version to RELEASE_NOTES.md"
     assert all(v != "3.3.0" for v, _, _ in sections)            # the template in the comment is skipped
     html = release_notes.to_html(sections[0][2])

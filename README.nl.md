@@ -2,12 +2,33 @@
 
 **Spraak in video's verstaanbaar maken.** ViAuTu Studio analyseert het geluid van een video, zoekt uit
 *waarom* de stemmen slecht te verstaan zijn, kiest de instellingen die dat oplossen en bouwt het geluid opnieuw
-op. Het beeld wordt ongewijzigd gekopieerd. Gemaakt voor opnames uit de praktijk: bodycams, dashcams,
-telefoons, vergaderingen en interviews.
+op. Gemaakt voor opnames uit de praktijk: bodycams, dashcams, telefoons, vergaderingen en interviews. Daarnaast
+kun je opnemen, video knippen, transcriberen en hele mappen verwerken, allemaal op je eigen computer.
 
-[English version](README.md) · Licentie: GPL-3.0-or-later · Python 3.10+ · Linux, Windows, macOS
+[English version](README.md) · Licentie: GPL-3.0-or-later · Windows, macOS, Linux · Intel/AMD en ARM64 ·
+**[Download de nieuwste versie](https://github.com/Tropdilee/ViAuTu/releases/latest)**
 
-![ViAuTu Studio](docs/screenshot_nl.png)
+![ViAuTu Studio: analyse, spectrum en EQ, bevindingen](docs/screenshot_nl.png)
+
+## Nieuw in 3.2
+
+- **Opnemen** via een microfoon met een live piekmeter: piekvasthouden, een CLIP-lampje, 20 seconden
+  geschiedenis en meeluisteren met koptelefoon. De opname opent voor analyse zodra je stopt.
+- **Projecten** (`.viautu`) bewaren een video of opname samen met de instellingen, het knippen en de opnames.
+- **Elke taal:** Nederlands en Engels zijn ingebouwd, en Beeld → Taal → Taal installeren… voegt er zo'n 100
+  toe.
+- **ARM64 overal:** eigen installatieprogramma's voor Windows op ARM (Snapdragon, Surface), Macs met een
+  Apple-chip, en Linux op Raspberry Pi 4/5, ARM-borden, ARM-laptops en ARM-servers.
+- **Systeemcontrole** vóór de installatie en bij de eerste start, met een lichte modus voor tragere computers.
+  Welke apparaten het goed draaien: [docs/DEVICES.md](docs/DEVICES.md) (Engels).
+- **Release notes en een venster Over** in het menu Help, met alle functies.
+
+<p align="center">
+  <img src="docs/screenshot_record_nl.png" width="49%" alt="Opnemen met live piekmeter">
+  <img src="docs/screenshot_editor_nl.png" width="49%" alt="Video bewerken: tijdlijn met een knip">
+</p>
+
+Wat er per versie veranderd is: [RELEASE_NOTES.md](RELEASE_NOTES.md) (Engels), ook in de app via Help → Release notes.
 
 ## Wat het doet
 
@@ -22,30 +43,32 @@ telefoons, vergaderingen en interviews.
 - **Een professionele audioketen**, elke stap aan/uit en instelbaar:
   versterking → declipper/declicker → laagafsnijding en bromfilters → ruisonderdrukking (spectraal FFT,
   neuraal RNNoise of beide) → expander → 4-bands EQ → piekbegrenzer → compressor → leveler →
-  de-esser/exciter → luidheidsnormalisatie in twee passes.
-- **Interactief spectrum en EQ.** Sleep de EQ-knooppunten over het gemeten spraakspectrum, naast het
-  referentiespectrum van spraak en het voorspelde resultaat.
-- **A/B-preview.** Wissel zonder onderbreking tussen origineel en bewerkt, op gelijk volume. Meters tonen de
-  waarden voor en na voor luidheid, signaal/ruis, medeklinkertekort, volumeverschil en DNSMOS-kwaliteit.
-- **Beeld zonder verlies.** De videostream wordt gekopieerd en nooit opnieuw gecodeerd. Alleen het geluid wordt opnieuw opgebouwd.
-- **Batchverwerking.** Verwerk een hele map, elk bestand met een eigen analyse.
-- **Opnemen en projecten.** Neem op via een microfoon met een live piekmeter (clip-waarschuwing, geschiedenis van
-  20 seconden, meeluisteren met koptelefoon), en bewaar een opname of video met instellingen en knippen in een
-  `.viautu`-project.
-- **Jouw taal.** Nederlands en Engels zijn ingebouwd; Beeld → Taal → Taal installeren… voegt er zo'n 100 toe
-  (automatisch online vertaald; alleen de teksten van de app worden verstuurd).
-
-Wat er per versie veranderd is: [RELEASE_NOTES.md](RELEASE_NOTES.md) (Engels), ook in de app via Help → Release notes.
-- **Video bewerken.** Knip stukken weg, houd alleen een selectie over of laat lange stiltes automatisch
-  wegknippen, op een tijdlijn met miniaturen en de golfvorm. Zonder knippen wordt het beeld ongewijzigd gekopieerd.
-- **Mastering en luidheid per platform.** Klankkleur, meerbands-compressie en warmte; luidheidsdoelen voor
-  YouTube, podcasts, tv en streaming.
+  de-esser/exciter → mastering → luidheidsnormalisatie in twee passes.
 - **Ruisprofiel.** De ruisonderdrukking leert de achtergrond uit een pauze in je opname, en met de
   ruis-monitor hoor je precies wat er wordt weggehaald.
+- **Interactief spectrum en EQ.** Sleep de EQ-knooppunten over het gemeten spraakspectrum, naast het
+  referentiespectrum van spraak en het voorspelde en gemeten resultaat. Zoom in en zet lagen aan of uit.
+- **A/B-preview.** Wissel zonder onderbreking tussen origineel en bewerkt, op gelijk volume. Meters tonen de
+  waarden voor en na voor luidheid, signaal/ruis, medeklinkertekort, volumeverschil en DNSMOS-kwaliteit.
+- **Mastering en luidheid per platform.** Klankkleur, meerbands-compressie en warmte; luidheidsdoelen voor
+  YouTube, podcasts, tv en streaming.
+- **Video bewerken.** Knip stukken weg, houd alleen een selectie over of laat lange stiltes automatisch
+  wegknippen, op een tijdlijn met miniaturen en de golfvorm.
+- **Beeld ongewijzigd waar het kan.** Zonder knippen wordt de videostream gekopieerd en nooit opnieuw
+  gecodeerd; alleen het geluid wordt opnieuw opgebouwd. Met knippen wordt het beeld opnieuw gecodeerd (H.264
+  of H.265), zodat de knippen exact zijn.
+- **Opnemen en projecten.** Neem op via een microfoon met een live niveaumeter, en bewaar een opname of video
+  met instellingen en knippen in een `.viautu`-project.
 - **Transcriptie.** Whisper (faster-whisper) maakt een tekstbestand en SRT-ondertitels.
-- **Nederlandse en Engelse interface**, live te wisselen via *Beeld → Taal / Language*.
+- **Batchverwerking.** Verwerk een hele map, elk bestand met een eigen analyse.
+- **Jouw taal.** Nederlands en Engels zijn ingebouwd en live te wisselen; zo'n 100 andere talen zijn te
+  installeren (automatisch online vertaald; alleen de teksten van de app worden verstuurd).
+- **Privé.** Alles draait op je eigen computer; je bestanden gaan nergens heen.
 
-<p align="center"><img src="docs/screenshot_chain_nl.png" width="49%"></p>
+<p align="center">
+  <img src="docs/screenshot_chain_nl.png" width="49%" alt="De audioketen">
+  <img src="docs/about_features_nl.png" width="35%" alt="Over ViAuTu Studio: functies">
+</p>
 
 ## Installatie
 

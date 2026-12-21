@@ -761,7 +761,7 @@ class MainWindow(QMainWindow):
 
         card, cv = self._card(tr("Live niveau"))
         self.meter = LevelMeter()
-        cv.addWidget(self.meter)
+        cv.addWidget(self.meter, 1)          # a taller window gives a taller history
         self.lbl_levels = label("", "H3")
         cv.addWidget(self.lbl_levels)
         cv.addWidget(label(tr("Richt op pieken rond −12 tot −6 dBFS (geel). Rood of CLIP = te hard: zet het "
@@ -2500,7 +2500,7 @@ class MainWindow(QMainWindow):
         self.btn_record.setEnabled(bool(ok))
         if ok and self.chk_rec_monitor.isChecked():
             self.recorder.set_monitor(True)
-        self.lbl_rec_dir.setText(tr("Opnames worden bewaard in: {d}").format(d=self._recordings_dir()))
+        self.lbl_rec_dir.setText(tr("Opnames worden bewaard in: {d}").format(d=short_path(self._recordings_dir())))
 
     def _on_levels(self, peak, rms, clipped):
         self.meter.push(peak, rms, clipped)
@@ -2588,7 +2588,7 @@ class MainWindow(QMainWindow):
         self._fill_recent()
         self.lbl_stage.setText(tr("Project '{n}' aangemaakt in {d}").format(n=name, d=folder))
         if self.stage_stack.currentIndex() == 2:
-            self.lbl_rec_dir.setText(tr("Opnames worden bewaard in: {d}").format(d=self._recordings_dir()))
+            self.lbl_rec_dir.setText(tr("Opnames worden bewaard in: {d}").format(d=short_path(self._recordings_dir())))
 
     def _project_data(self):
         folder = Path(self.project["path"]).parent
@@ -2840,6 +2840,15 @@ class MainWindow(QMainWindow):
         self._save_state()
         shutil.rmtree(self.tmp, ignore_errors=True)
         e.accept()
+
+
+def short_path(path):
+    """Path for display, with the home folder as ~ (shorter, and no user name in screenshots)."""
+    path, home = Path(path), Path.home()
+    try:
+        return str(Path("~") / path.relative_to(home))
+    except ValueError:
+        return str(path)
 
 
 def initial_language(qs):
