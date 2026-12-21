@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 # Never touch the user's real settings, and run without a display
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="viautu_test_cfg_")
+os.environ["XDG_DATA_HOME"] = tempfile.mkdtemp(prefix="viautu_test_data_")      # installed languages
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is missing")
 
@@ -56,3 +57,22 @@ def ebur128_lufs(path):
         if line.strip().startswith("I:"):
             return float(line.split()[1])
     return None
+
+
+_exit_status = None
+
+
+def pytest_sessionfinish(session, exitstatus):
+    global _exit_status
+    _exit_status = int(exitstatus)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    """Leave right after the results are printed. Native threads of Qt Multimedia, ONNX Runtime and
+    CTranslate2 can abort ("terminate called without an active exception") or block while Python shuts
+    down, which turned passing runs into failures on CI."""
+    if _exit_status is not None and os.environ.get("VIAUTU_TEST_HARD_EXIT", "1") == "1":
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(_exit_status)
