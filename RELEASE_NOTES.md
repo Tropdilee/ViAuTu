@@ -26,6 +26,8 @@ to the version and date when you release.
 - The Record view shows the recordings folder with `~` for your home folder, and the live meter's history
   grows with the window.
 - README: new screenshots of every view (made with `tools/screenshots.py`) and a "New in 3.2" section.
+- `packaging/build.py --dev` makes test builds with their own version (`3.2.0+git<commit>`), so they
+  don't collide with the released installer.
 
 ## 3.2.0 – 2026-12-21
 

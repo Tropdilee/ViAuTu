@@ -30,6 +30,7 @@ Installers can only be built on the platform they are for (PyInstaller does not 
 ```bash
 pip install -r requirements.txt -r requirements-build.txt
 python packaging/build.py              # Linux: --only deb or --only appimage
+python packaging/build.py --dev        # test build between releases: version 3.2.0+git<commit>
 ```
 
 Extra requirements: `dpkg-deb` for the .deb (standard on Debian-based systems), Inno Setup 6 on Windows
