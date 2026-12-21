@@ -247,7 +247,15 @@ def build_macos():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", choices=["deb", "appimage"], help="Linux: build only this format")
+    parser.add_argument("--dev", action="store_true",
+                        help="test build between releases: version <version>+git<commit>, so its file name and "
+                             "package version differ from the released installer (and it upgrades it)")
     args = parser.parse_args()
+    if args.dev:
+        global VERSION
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
+                                text=True).stdout.strip() or "local"
+        VERSION = f"{VERSION}+git{commit}"
     BUILD.mkdir(parents=True, exist_ok=True)
     DIST.mkdir(parents=True, exist_ok=True)
     ensure_icons()
