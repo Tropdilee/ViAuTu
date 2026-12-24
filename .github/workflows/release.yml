@@ -66,7 +66,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python packaging/build.py
 
-      - name: Open the .dmg like a user would (signature, icon, start the app)
+      - name: Open the .dmg like a user would (signature, icon, Gatekeeper, start the app)
         if: runner.os == 'macOS'
         run: |
           hdiutil attach dist/*.dmg -nobrowse -mountpoint /tmp/viautu
@@ -77,6 +77,20 @@ jobs:
           lipo -archs "$APP/Contents/MacOS/ViAuTu Studio"
           plutil -p "$APP/Contents/Info.plist"
           test -s "$APP/Contents/Resources/viautu-studio.icns"
+          BIN="$APP/Contents/MacOS/ViAuTu Studio"
+          # A user's copy comes from a browser and carries the quarantine mark, which this copy doesn't.
+          # Add it and log what Gatekeeper does with it (informational: an ad-hoc signed app is expected to be
+          # rejected until the user clicks "Open Anyway"). perl's alarm keeps a blocking dialog from hanging.
+          set +e
+          spctl --status
+          xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" "$APP"
+          echo "--- Gatekeeper verdict for a downloaded copy:"; spctl -a -vv -t exec "$APP" 2>&1
+          perl -e 'alarm 60; exec @ARGV' "$BIN" --check; echo "--- --check with quarantine: exit code $?"
+          # "Open Anyway" lifts the block; removing the mark does the same. Then the app must run.
+          xattr -dr com.apple.quarantine "$APP"
+          perl -e 'alarm 120; exec @ARGV' "$BIN" --check; rc=$?
+          set -e
+          [ "$rc" = 0 ] || [ "$rc" = 2 ] || { echo "The system check of the installed app failed: exit code $rc"; exit 1; }
           open "$APP"
           sleep 25
           pgrep -fl "ViAuTu Studio" || { echo "The app did not stay open"; ls ~/Library/Logs/DiagnosticReports; exit 1; }

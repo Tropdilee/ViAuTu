@@ -81,10 +81,28 @@ modellen en (behalve in de .deb) FFmpeg.
 |---|---|---|
 | Windows 10/11 (Intel/AMD) | `ViAuTu-Studio-…-Windows-x64-Setup.exe` | Uitvoeren. SmartScreen: *Meer info → Toch uitvoeren* (het installatieprogramma is niet digitaal ondertekend) |
 | Windows 11 op ARM (Snapdragon, Surface) | `ViAuTu-Studio-…-Windows-arm64-Setup.exe` | Als hierboven |
-| macOS (Apple-chip / Intel) | `ViAuTu-Studio-…-macOS-arm64.dmg` / `-x86_64.dmg` | Sleep de app naar Programma's. Eerste keer: rechtsklik → *Open* (niet genotariseerd) |
+| macOS (Apple-chip / Intel) | `ViAuTu-Studio-…-macOS-arm64.dmg` / `-x86_64.dmg` | Sleep de app naar Programma's. Eerste keer: zie [hieronder](#eerste-keer-starten-op-een-mac) |
 | Debian, Ubuntu, Kali, Mint | `viautu-studio_…_amd64.deb` | `sudo apt install ./viautu-studio_…_amd64.deb` (installeert ook FFmpeg) |
 | Elke Linux | `ViAuTu-Studio-…-x86_64.AppImage` | Maak het bestand uitvoerbaar met `chmod +x` en start het |
 | Linux op 64-bit ARM: Raspberry Pi 4/5, RK3588- en andere ARM-borden, Jetson, ARM-laptops en -servers | `viautu-studio_…_arm64.deb` of `…-aarch64.AppImage` | Als hierboven. Nodig: een 64-bit systeem met glibc 2.39+ (Debian 13 / Ubuntu 24.04 of nieuwer) |
+
+#### Eerste keer starten op een Mac
+
+De app is niet genotariseerd door Apple (daarvoor is een betaald Apple-ontwikkelaarsaccount nodig), dus macOS
+blokkeert hem de eerste keer. Sta hem één keer toe:
+
+1. Dubbelklik op *ViAuTu Studio* in Programma's. macOS meldt dat het de app niet kan controleren: klik op
+   *Gereed* (of *OK*).
+2. Open **Systeeminstellingen → Privacy en beveiliging**, scrol naar de melding over ViAuTu Studio en klik op
+   **Toch openen**. Bevestig met je wachtwoord of Touch ID.
+3. Vanaf nu opent de app gewoon, tot je een nieuwe versie installeert.
+
+Vanaf macOS 15 (Sequoia) werkt rechtsklik → *Open* hier niet meer voor. In Terminal doet dit hetzelfde als
+*Toch openen*:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/ViAuTu Studio.app"
+```
 
 **Welke apparaten het goed draaien en welke problemen hebben:** zie [docs/DEVICES.md](docs/DEVICES.md) (Engels). Elk installatieprogramma doet een systeemcontrole en waarschuwt als een apparaat tekortschiet, maar blokkeert de installatie nooit. Zwakkere apparaten kunnen **Beeld → Lichte modus** gebruiken.
 

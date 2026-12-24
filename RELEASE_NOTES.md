@@ -26,6 +26,9 @@ to the version and date when you release.
 - The Record view shows the recordings folder with `~` for your home folder, and the live meter's history
   grows with the window.
 - README: new screenshots of every view (made with `tools/screenshots.py`) and a "New in 3.2" section.
+- README: the first start on a Mac is now explained with *Open Anyway* in System Settings → Privacy &
+  Security; right-click → *Open* no longer works on macOS 15 and newer.
+- The macOS launch test on GitHub marks the app as downloaded first and logs how Gatekeeper judges it.
 - `packaging/build.py --dev` makes test builds with their own version (`3.2.0+git<commit>`), so they
   don't collide with the released installer.
 

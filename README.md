@@ -81,10 +81,27 @@ models and (except in the .deb) FFmpeg.
 |---|---|---|
 | Windows 10/11 (Intel/AMD) | `ViAuTu-Studio-…-Windows-x64-Setup.exe` | Run it. SmartScreen: *More info → Run anyway* (the installer is not code-signed) |
 | Windows 11 on ARM (Snapdragon, Surface) | `ViAuTu-Studio-…-Windows-arm64-Setup.exe` | As above |
-| macOS (Apple chip / Intel) | `ViAuTu-Studio-…-macOS-arm64.dmg` / `-x86_64.dmg` | Drag the app to Applications. First start: right-click → *Open* (not notarised) |
+| macOS (Apple chip / Intel) | `ViAuTu-Studio-…-macOS-arm64.dmg` / `-x86_64.dmg` | Drag the app to Applications. First start: see [below](#first-start-on-a-mac) |
 | Debian, Ubuntu, Kali, Mint | `viautu-studio_…_amd64.deb` | `sudo apt install ./viautu-studio_…_amd64.deb` (also installs FFmpeg) |
 | Any Linux | `ViAuTu-Studio-…-x86_64.AppImage` | `chmod +x` the file and run it |
 | Linux on 64-bit ARM: Raspberry Pi 4/5, RK3588 and other ARM boards, Jetson, ARM laptops and servers | `viautu-studio_…_arm64.deb` or `…-aarch64.AppImage` | As above. Needs a 64-bit system with glibc 2.39+ (Debian 13 / Ubuntu 24.04 or newer) |
+
+#### First start on a Mac
+
+The app is not notarised by Apple (that needs a paid Apple developer account), so macOS blocks it the first
+time. Allow it once:
+
+1. Double-click *ViAuTu Studio* in Applications. macOS says it can't verify the app: click *Done* (or *OK*).
+2. Open **System Settings → Privacy & Security**, scroll down to the message about ViAuTu Studio and click
+   **Open Anyway**. Confirm with your password or Touch ID.
+3. From now on the app opens normally, until you install a new version.
+
+On macOS 15 (Sequoia) and newer, right-click → *Open* no longer works for this. In Terminal, this does the
+same as *Open Anyway*:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/ViAuTu Studio.app"
+```
 
 **Which devices run it well, and which have problems:** see [docs/DEVICES.md](docs/DEVICES.md). Every installer runs a system check and warns when a device falls short, but never blocks the installation. Weaker devices can use **View → Light mode**.
 

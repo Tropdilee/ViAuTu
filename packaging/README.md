@@ -56,8 +56,10 @@ viautu-studio --selftest report.json                                      # Linu
 ## Notes
 
 - **macOS:** the app is signed ad hoc, not with a paid Apple Developer ID, so it is not notarised.
-  The first time, open it with right-click → *Open*. Or run
-  `xattr -dr com.apple.quarantine "/Applications/ViAuTu Studio.app"`.
+  macOS blocks it the first time: open it once, then click *Open Anyway* in System Settings → Privacy &
+  Security (right-click → *Open* no longer works on macOS 15 and newer). Or run
+  `xattr -dr com.apple.quarantine "/Applications/ViAuTu Studio.app"`. The launch test in `release.yml` marks
+  the app as downloaded first and logs how Gatekeeper judges it.
 - **Windows:** the installer is not code-signed, so SmartScreen may show "Windows protected your PC".
   Choose *More info → Run anyway*. You can install for yourself only (no admin rights needed) or for all users.
   There is an optional *Open with ViAuTu Studio* entry in the right-click menu of video files.

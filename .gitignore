@@ -70,7 +70,8 @@ verbeterd/
 /python.txt
 
 # Extra files
-Video_to_edit/
+/Video_to_edit/
+/mac_log_files/
 
 # Editors and operating systems
 .idea/
