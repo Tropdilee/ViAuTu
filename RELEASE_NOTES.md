@@ -20,6 +20,12 @@ to the version and date when you release.
 - …
 -->
 
+## Unreleased – next version
+
+### Fixed
+- Building the macOS `.dmg` on GitHub sometimes failed with "Resource busy". It is now retried up to five
+  times, and every installer build stops after 60 minutes instead of hanging.
+
 ## 3.2.1 – 2026-12-28
 
 ### New

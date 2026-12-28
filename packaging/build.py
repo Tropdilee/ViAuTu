@@ -21,6 +21,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -240,8 +241,26 @@ def build_macos():
     arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
     out = DIST / f"ViAuTu-Studio-{VERSION}-macOS-{arch}.dmg"
     clean(out)
-    run(["hdiutil", "create", "-volname", "ViAuTu Studio", "-srcfolder", staging, "-ov", "-format", "UDZO", out])
+    make_dmg(staging, out)
     return [out]
+
+
+def make_dmg(staging, out, attempts=5):
+    """hdiutil create, retried: on CI Macs it sometimes fails with "Resource busy" (a background service
+    still holds the files) or hangs, while the next attempt works."""
+    cmd = ["hdiutil", "create", "-volname", "ViAuTu Studio", "-srcfolder", str(staging), "-ov", "-format", "UDZO",
+           str(out)]
+    for attempt in range(1, attempts + 1):
+        print("+", " ".join(cmd), f"(attempt {attempt})", flush=True)
+        try:
+            if subprocess.run(cmd, timeout=600).returncode == 0:
+                return
+        except subprocess.TimeoutExpired:
+            print("hdiutil took longer than 10 minutes", flush=True)
+        if attempt < attempts:
+            subprocess.run(["sync"])
+            time.sleep(15 * attempt)
+    raise SystemExit(f"hdiutil create failed {attempts} times")
 
 
 def main():
