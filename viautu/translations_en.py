@@ -822,4 +822,7 @@ EN = {
     '{n} is verwijderd.': '{n} was removed.',
     '{n} kon niet worden geïnstalleerd: {e}': '{n} could not be installed: {e}',
     '{n} verwijderen? Je kunt de taal later opnieuw installeren.': 'Remove {n}? You can install the language again later.',
+    'Vind je ViAuTu Studio handig? De app is gratis; met je steun via Ko-fi help je de verdere ontwikkeling.': 'Do you find ViAuTu Studio useful? The app is free; your support on Ko-fi helps its further development.',
+    'Steun via Ko-fi': 'Support on Ko-fi',
+    'Opent {url} in je browser': 'Opens {url} in your browser',
 }

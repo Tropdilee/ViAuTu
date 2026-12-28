@@ -248,14 +248,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", choices=["deb", "appimage"], help="Linux: build only this format")
     parser.add_argument("--dev", action="store_true",
-                        help="test build between releases: version <version>+git<commit>, so its file name and "
+                        help="test build between releases: version <version>+git<count>.<commit>, so its file name and "
                              "package version differ from the released installer (and it upgrades it)")
     args = parser.parse_args()
     if args.dev:
         global VERSION
         commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
                                 text=True).stdout.strip() or "local"
-        VERSION = f"{VERSION}+git{commit}"
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+                               capture_output=True, text=True).stdout.strip()
+        # The commit count goes first: hashes are random, and package managers compare versions in order
+        count = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=ROOT, capture_output=True,
+                               text=True).stdout.strip() or "0"
+        VERSION = f"{VERSION}+git{count}.{commit}" + (".dirty" if dirty else "")   # .dirty = uncommitted changes
     BUILD.mkdir(parents=True, exist_ok=True)
     DIST.mkdir(parents=True, exist_ok=True)
     ensure_icons()

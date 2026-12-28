@@ -22,6 +22,9 @@ to the version and date when you release.
 
 ## Unreleased – next version
 
+### New
+- A **Support on Ko-fi** button in Help → About ViAuTu Studio (https://ko-fi.com/tropdilee).
+
 ### Improved
 - The Record view shows the recordings folder with `~` for your home folder, and the live meter's history
   grows with the window.
@@ -29,8 +32,8 @@ to the version and date when you release.
 - README: the first start on a Mac is now explained with *Open Anyway* in System Settings → Privacy &
   Security; right-click → *Open* no longer works on macOS 15 and newer.
 - The macOS launch test on GitHub marks the app as downloaded first and logs how Gatekeeper judges it.
-- `packaging/build.py --dev` makes test builds with their own version (`3.2.0+git<commit>`), so they
-  don't collide with the released installer.
+- `packaging/build.py --dev` makes test builds with their own version (`3.2.0+git<count>.<commit>`, plus
+  `.dirty` with uncommitted changes), so they don't collide with the released installer and always count up.
 
 ## 3.2.0 – 2026-12-21
 

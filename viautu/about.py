@@ -13,6 +13,7 @@ from .i18n import tr
 from .widgets import Logo
 
 PROJECT_URL = "https://github.com/Tropdilee/ViAuTu"
+KOFI_URL = "https://ko-fi.com/tropdilee"     # support for the maker
 
 
 def feature_groups():
@@ -144,6 +145,8 @@ class AboutDialog(QDialog):
                 tr("Exporteer, of bewaar alles als project.")))
             + "</ol>"
             f"<p><a href='{PROJECT_URL}'>{PROJECT_URL}</a></p>"
+            "<p>" + tr("Vind je ViAuTu Studio handig? De app is gratis; met je steun via Ko-fi help je de "
+                       "verdere ontwikkeling.") + f"<br><a href='{KOFI_URL}'>ko-fi.com/tropdilee</a></p>"
             f"<p style='color:{T.TEXT_FAINT}'>" + tr("Gemaakt door Tropdilee, met ideeën van vrienden die de app "
                                           "gebruiken.") + "</p>")
         tabs.addTab(_browser(about), tr("Over"))
@@ -169,6 +172,15 @@ class AboutDialog(QDialog):
                 b.setProperty("variant", "ghost")
                 b.clicked.connect(fn)
                 buttons.addWidget(b)
+        kofi = QPushButton("☕  " + tr("Steun via Ko-fi"))
+        kofi.setObjectName("KofiButton")
+        kofi.setToolTip(tr("Opent {url} in je browser").format(url=KOFI_URL))
+        kofi.setCursor(Qt.CursorShape.PointingHandCursor)
+        kofi.setStyleSheet("QPushButton#KofiButton { background: #ff5e5b; color: white; border: none; "
+                           "border-radius: 9px; padding: 7px 16px; font-weight: 700; }"
+                           "QPushButton#KofiButton:hover { background: #ff7774; }")
+        kofi.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(KOFI_URL)))
+        buttons.addWidget(kofi)
         buttons.addStretch()
         close = QPushButton(tr("Sluiten"))
         close.setProperty("variant", "primary")

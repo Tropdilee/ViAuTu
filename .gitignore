@@ -79,3 +79,4 @@ verbeterd/
 *.swp
 .DS_Store
 Thumbs.db
+/kofi_post/
