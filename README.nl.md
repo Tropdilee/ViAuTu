@@ -204,6 +204,13 @@ zacht en dof gemaakt, er komen ruis en een deurklap bij, en het wordt gecodeerd 
 controleren dat de analyse elk van die problemen terugvindt. CI draait op GitHub Actions: `ci.yml` (lint en
 tests) en `release.yml` (installatieprogramma's voor alle platforms).
 
+## Steun dit project
+
+ViAuTu Studio is gratis. Heb je er iets aan, dan kun je
+[een kop koffie voor me kopen op Ko-fi](https://ko-fi.com/tropdilee). Daarmee blijf ik wakker op de nachten
+dat ik niet kan stoppen en het gewoon werkend moet horen. Steun geeft geen extra functies: alles blijft
+gratis voor iedereen. In de app vind je dezelfde link via Help → Over ViAuTu Studio.
+
 ## Licenties en dank
 
 ViAuTu Studio is vrije software onder de **GNU General Public License v3.0 of later** (zie [LICENSE](LICENSE)).

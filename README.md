@@ -220,6 +220,13 @@ tools/make_demo.py      synthetic demo recording
 tests/                  pytest suite
 ```
 
+## Support this project
+
+ViAuTu Studio is free. If it is useful to you, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/tropdilee). It helps me stay awake on those nights
+when I can't let go and just have to hear it working. Support gives no extra features: everything stays
+free for everyone. In the app you find the same link under Help → About ViAuTu Studio.
+
 ## Credits and licenses
 
 ViAuTu Studio is free software under the **GNU General Public License v3.0 or later** (see [LICENSE](LICENSE)).

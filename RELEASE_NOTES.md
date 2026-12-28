@@ -22,6 +22,10 @@ to the version and date when you release.
 
 ## Unreleased – next version
 
+### Improved
+- README (EN/NL): a "Support this project" section with the Ko-fi link, and a Sponsor button on the
+  GitHub page (`.github/FUNDING.yml`).
+
 ### Fixed
 - Building the macOS `.dmg` on GitHub sometimes failed with "Resource busy". It is now retried up to five
   times, and every installer build stops after 60 minutes instead of hanging.
